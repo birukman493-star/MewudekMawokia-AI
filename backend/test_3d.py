@@ -57,6 +57,7 @@ print("SafeStep AI - Complete 3D Movement Analysis")
 
 
 try:
+
     if not camera.is_available():
         print("Webcam not available!")
 
@@ -89,7 +90,6 @@ try:
                 # DRAW CONNECTED BODY SKELETON
                 # =================================
 
-                # Draw skeleton lines
                 for start_idx, end_idx in POSE_CONNECTIONS:
 
                     start = person[start_idx]
@@ -221,13 +221,26 @@ try:
                     "rotation_difference"
                 ]
 
-                frame_count += 1
+                # =================================
+                # STANDING DETECTION
+                # =================================
+
+                standing_results = analyzer.detect_standing(
+                    world
+                )
+                walking_results = analyzer.analyze_walking(world)
+                if frame_count % 15 == 0:
+                   print("Walking results:", walking_results)
+
+                movement = standing_results["movement"]
 
                 # =================================
                 # DISPLAY MEASUREMENTS
                 # =================================
 
                 measurements = [
+                    f"Movement: {movement}",
+                    f"Walking: {'Yes' if walking_results['is_walking'] else 'No'}",
                     f"Left Knee: {left_knee:.1f}",
                     f"Right Knee: {right_knee:.1f}",
                     f"Left Hip: {left_hip:.1f}",
@@ -245,9 +258,9 @@ try:
                     cv2.putText(
                         frame,
                         measurement,
-                        (20, 25 + i * 27),
+                        (20, 25 + i * 25),
                         cv2.FONT_HERSHEY_SIMPLEX,
-                        0.55,
+                        0.52,
                         (0, 255, 0),
                         2
                     )
@@ -256,29 +269,23 @@ try:
                 # TERMINAL OUTPUT
                 # =================================
 
+                frame_count += 1
+
                 if frame_count % 15 == 0:
 
                     print(
+                        f"Movement: {movement} | "
                         f"Knees: L={left_knee:.1f}, "
                         f"R={right_knee:.1f} | "
-
                         f"Hips: L={left_hip:.1f}, "
                         f"R={right_hip:.1f} | "
-
-                        f"Trunk={trunk:.1f} | "
-
-                        f"Forward/Backward={forward_backward:.1f} | "
-
-                        f"Left/Right={left_right:.1f} | "
-
-                        f"Shoulder Rotation={shoulder_rotation:.1f} | "
-
-                        f"Hip Rotation={hip_rotation:.1f} | "
-
-                        f"Rotation Difference={rotation_difference:.1f}"
+                        f"Trunk={trunk:.1f}"
                     )
 
-            # Display webcam
+            # =================================
+            # DISPLAY WEBCAM
+            # =================================
+
             cv2.imshow(
                 "SafeStep AI - Complete 3D Movement",
                 frame
