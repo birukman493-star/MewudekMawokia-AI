@@ -5,7 +5,9 @@ from mediapipe.tasks.python import vision
 
 
 class PoseDetector:
+
     def __init__(self):
+
         model_path = "app/vision/models/pose_landmarker_lite.task"
 
         base_options = python.BaseOptions(
@@ -22,7 +24,11 @@ class PoseDetector:
             options
         )
 
-    def detect(self, frame):
+    def detect_all(self, frame):
+        """
+        Detect both 2D and 3D landmarks in one detection.
+        """
+
         mp_image = mp.Image(
             image_format=mp.ImageFormat.SRGB,
             data=frame
@@ -30,23 +36,24 @@ class PoseDetector:
 
         results = self.detector.detect(mp_image)
 
-        return results.pose_landmarks
+        return {
+            "pose_landmarks": results.pose_landmarks,
+            "pose_world_landmarks": results.pose_world_landmarks
+        }
 
+    def detect(self, frame):
+        """
+        Return 2D image landmarks.
+        """
 
-       
+        return self.detect_all(frame)["pose_landmarks"]
+
     def detect_world(self, frame):
         """
-        Detect human body landmarks in 3D world coordinates.
+        Return 3D world landmarks.
         """
 
-        mp_image = mp.Image(
-            image_format=mp.ImageFormat.SRGB,
-            data=frame
-        )
-
-        results = self.detector.detect(mp_image)
-
-        return results.pose_world_landmarks
+        return self.detect_all(frame)["pose_world_landmarks"]
 
     def close(self):
         self.detector.close()

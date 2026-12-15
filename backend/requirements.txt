@@ -469,3 +469,10 @@ Primary: Free local processing
 - GSM module and SIM card.
 - SMS airtime.
   Requires airtime
+
+
+
+
+
+
+  only one this not working : direction in place but alway be stationary(not woking) , please update this

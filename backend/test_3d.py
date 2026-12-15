@@ -124,7 +124,10 @@ try:
                             3
                         )
 
-                # Draw visible body joints
+                # =================================
+                # DRAW VISIBLE BODY JOINTS
+                # =================================
+
                 for point in person:
 
                     visibility = getattr(
@@ -225,28 +228,38 @@ try:
                 # STANDING DETECTION
                 # =================================
 
-                standing_results = analyzer.detect_standing(
-                    world
-                )
-                walking_results = analyzer.analyze_walking(world)
-                if frame_count % 15 == 0:
-                   print("Walking results:", walking_results)
+                standing_results = analyzer.detect_standing(world)
 
                 movement = standing_results["movement"]
+
+                # =================================
+                # WALKING DETECTION
+                # =================================
+
+                walking_results = analyzer.analyze_walking(person)
+
+                walking_direction = walking_results[
+                    "walking_direction"
+                ]
 
                 # =================================
                 # DISPLAY MEASUREMENTS
                 # =================================
 
                 measurements = [
-                    f"Movement: {movement}",
+                    f"Posture: {movement}",
                     f"Walking: {'Yes' if walking_results['is_walking'] else 'No'}",
+                    f"Direction: {walking_direction}",
+                    f"Movement Score: {walking_results['movement_score']}",
+                    f"Left Leg Movement: {walking_results['left_leg_movement']}",
+                    f"Right Leg Movement: {walking_results['right_leg_movement']}",
+                    f"Alternating Steps: {walking_results['alternating_steps']}",
                     f"Left Knee: {left_knee:.1f}",
                     f"Right Knee: {right_knee:.1f}",
                     f"Left Hip: {left_hip:.1f}",
                     f"Right Hip: {right_hip:.1f}",
                     f"Trunk Inclination: {trunk:.1f}",
-                    f"Forward/Backward: {forward_backward:.1f}",
+                    f"Forward/Backward Lean: {forward_backward:.1f}",
                     f"Left/Right Lean: {left_right:.1f}",
                     f"Shoulder Rotation: {shoulder_rotation:.1f}",
                     f"Hip Rotation: {hip_rotation:.1f}",
@@ -274,12 +287,13 @@ try:
                 if frame_count % 15 == 0:
 
                     print(
-                        f"Movement: {movement} | "
-                        f"Knees: L={left_knee:.1f}, "
-                        f"R={right_knee:.1f} | "
-                        f"Hips: L={left_hip:.1f}, "
-                        f"R={right_hip:.1f} | "
-                        f"Trunk={trunk:.1f}"
+                        f"Posture: {movement} | "
+                        f"Walking: {walking_results['is_walking']} | "
+                        f"Direction: {walking_direction} | "
+                        f"Score: {walking_results['movement_score']} | "
+                        f"Left Leg: {walking_results['left_leg_movement']} | "
+                        f"Right Leg: {walking_results['right_leg_movement']} | "
+                        f"Steps: {walking_results['alternating_steps']}"
                     )
 
             # =================================
