@@ -9,381 +9,457 @@ class MovementAnalyzer:
     def __init__(self):
 
         # =====================================
-        # POSTURE HISTORY
+        # 1. POSTURE HISTORY
         # =====================================
 
-        self.angle_history = deque(maxlen=7)
+        self.angle_history = deque(maxlen=5)
 
         self.current_movement = "Other"
 
         self.candidate_state = None
         self.candidate_since = None
 
-        # =====================================
-        # WALKING HISTORY
-        # =====================================
+        self.posture_debounce = 0.45
 
-        self.previous_left_ankle = None
-        self.previous_right_ankle = None
+        # =====================================
+        # 2. WALKING HISTORY
+        # =====================================
 
         self.walking_history = deque(maxlen=45)
 
-        self.previous_body_center = None
+        self.current_walking_direction = "Stationary"
+
+        self.walking_warmup = 12
+        self.walking_window = 30
+
+        # =====================================
+        # 3. WALKING THRESHOLDS
+        # =====================================
+
+        self.minimum_leg_movement = 0.10
+        self.minimum_knee_change = 7.0
+        self.minimum_alternations = 2
+
+        self.direction_threshold = 0.08
+        self.minimum_leg_separation = 0.08
+
+        self.minimum_walking_knee_change = 7.0
+
+        self.minimum_in_place_movement = 0.10
+        self.minimum_side_movement = 0.09
+
+        self.minimum_vertical_alternation = 0.025
+        self.minimum_individual_leg_movement = 0.035
+
+        # Forward/backward scale thresholds.
+        self.forward_scale_threshold = 0.045
+        self.backward_scale_threshold = -0.045
+
+        self.forward_depth_threshold = -0.055
+        self.backward_depth_threshold = 0.055
+
+        self.horizontal_direction_threshold = 0.055
+
+        # =====================================
+        # 4. LANDMARK SETTINGS
+        # =====================================
+
+        self.visibility_threshold = 0.25
+
+        # =====================================
+        # 5. MOVEMENT FILTER SETTINGS
+        # =====================================
+
+        self.reversal_threshold = 0.012
+
+        self.minimum_body_height = 0.03
+
+        self.direction_confidence_margin = 1.15
+
+        self.location_change_threshold = 0.12
+
+        self.in_place_knee_threshold = 9.0
+
+        # New thresholds for in-place walking.
+        self.minimum_foot_lift = 0.025
+        self.minimum_foot_alternation = 2
+        self.minimum_in_place_knee_change = 6.0
+
+        # New thresholds for camera-distance movement.
+        self.minimum_apparent_height_change = 0.045
+        self.minimum_shoulder_width_change = 0.025
+
+        # Activity state.
+        self.current_activity = "Stationary"
 
     # =====================================
-    # 1. 3D ANGLE CALCULATION
+    # 6. LANDMARK VALIDATION
     # =====================================
 
-    def calculate_angle_3d(self, point_a, point_b, point_c):
+    def is_visible(self, landmark, threshold=None):
 
-        vector_1 = [
-            point_a.x - point_b.x,
-            point_a.y - point_b.y,
-            point_a.z - point_b.z
+        if threshold is None:
+            threshold = self.visibility_threshold
+
+        visibility = getattr(landmark, "visibility", 1.0)
+
+        if visibility is None:
+            return False
+
+        return visibility >= threshold
+
+    def valid_landmarks(self, landmarks, required=None):
+
+        if landmarks is None or len(landmarks) < 29:
+            return False
+
+        if required is not None:
+            return all(
+                self.is_visible(landmarks[index])
+                for index in required
+            )
+
+        groups = [
+            [11, 12],
+            [23, 24],
+            [25, 26],
+            [27, 28]
         ]
 
-        vector_2 = [
-            point_c.x - point_b.x,
-            point_c.y - point_b.y,
-            point_c.z - point_b.z
-        ]
+        for group in groups:
 
-        dot_product = sum(
-            a * b for a, b in zip(vector_1, vector_2)
-        )
+            if not any(
+                self.is_visible(landmarks[index])
+                for index in group
+            ):
+                return False
 
-        magnitude_1 = math.sqrt(
-            sum(a * a for a in vector_1)
-        )
-
-        magnitude_2 = math.sqrt(
-            sum(a * a for a in vector_2)
-        )
-
-        denominator = magnitude_1 * magnitude_2
-
-        if denominator == 0:
-            return 0.0
-
-        cosine = dot_product / denominator
-        cosine = max(-1.0, min(1.0, cosine))
-
-        return math.degrees(math.acos(cosine))
+        return True
 
     # =====================================
-    # 2. 3D HIP ANALYSIS
-    # =====================================
-
-    def analyze_hip_3d(self, landmarks):
-
-        left_shoulder = landmarks[11]
-        left_hip = landmarks[23]
-        left_knee = landmarks[25]
-
-        right_shoulder = landmarks[12]
-        right_hip = landmarks[24]
-        right_knee = landmarks[26]
-
-        left_angle = self.calculate_angle_3d(
-            left_shoulder,
-            left_hip,
-            left_knee
-        )
-
-        right_angle = self.calculate_angle_3d(
-            right_shoulder,
-            right_hip,
-            right_knee
-        )
-
-        return {
-            "left_hip_angle_3d": round(left_angle, 2),
-            "right_hip_angle_3d": round(right_angle, 2)
-        }
-
-    # =====================================
-    # 3. TRUNK INCLINATION
-    # =====================================
-
-    def analyze_trunk_inclination(self, landmarks):
-
-        left_shoulder = landmarks[11]
-        right_shoulder = landmarks[12]
-
-        left_hip = landmarks[23]
-        right_hip = landmarks[24]
-
-        shoulder_x = (
-            left_shoulder.x + right_shoulder.x
-        ) / 2
-
-        shoulder_y = (
-            left_shoulder.y + right_shoulder.y
-        ) / 2
-
-        shoulder_z = (
-            left_shoulder.z + right_shoulder.z
-        ) / 2
-
-        hip_x = (
-            left_hip.x + right_hip.x
-        ) / 2
-
-        hip_y = (
-            left_hip.y + right_hip.y
-        ) / 2
-
-        hip_z = (
-            left_hip.z + right_hip.z
-        ) / 2
-
-        dx = shoulder_x - hip_x
-        dy = shoulder_y - hip_y
-        dz = shoulder_z - hip_z
-
-        vertical_angle = math.degrees(
-            math.atan2(
-                math.sqrt(dx * dx + dz * dz),
-                abs(dy)
-            )
-        )
-
-        return {
-            "trunk_inclination_3d": round(
-                vertical_angle, 2
-            )
-        }
-
-    # =====================================
-    # 4. TRUNK DIRECTION
-    # =====================================
-
-    def analyze_trunk_direction(self, landmarks):
-
-        left_shoulder = landmarks[11]
-        right_shoulder = landmarks[12]
-
-        left_hip = landmarks[23]
-        right_hip = landmarks[24]
-
-        shoulder_x = (
-            left_shoulder.x + right_shoulder.x
-        ) / 2
-
-        shoulder_y = (
-            left_shoulder.y + right_shoulder.y
-        ) / 2
-
-        shoulder_z = (
-            left_shoulder.z + right_shoulder.z
-        ) / 2
-
-        hip_x = (
-            left_hip.x + right_hip.x
-        ) / 2
-
-        hip_y = (
-            left_hip.y + right_hip.y
-        ) / 2
-
-        hip_z = (
-            left_hip.z + right_hip.z
-        ) / 2
-
-        dx = shoulder_x - hip_x
-        dy = shoulder_y - hip_y
-        dz = shoulder_z - hip_z
-
-        forward_backward = math.degrees(
-            math.atan2(dz, abs(dy))
-        )
-
-        left_right = math.degrees(
-            math.atan2(dx, abs(dy))
-        )
-
-        return {
-            "forward_backward_angle": round(
-                forward_backward, 2
-            ),
-            "left_right_angle": round(
-                left_right, 2
-            )
-        }
-
-    # =====================================
-    # 5. BODY ROTATION
-    # =====================================
-
-    def analyze_body_rotation(self, landmarks):
-
-        left_shoulder = landmarks[11]
-        right_shoulder = landmarks[12]
-
-        left_hip = landmarks[23]
-        right_hip = landmarks[24]
-
-        shoulder_dx = (
-            right_shoulder.x - left_shoulder.x
-        )
-
-        shoulder_dz = (
-            right_shoulder.z - left_shoulder.z
-        )
-
-        shoulder_rotation = math.degrees(
-            math.atan2(shoulder_dz, shoulder_dx)
-        )
-
-        hip_dx = right_hip.x - left_hip.x
-        hip_dz = right_hip.z - left_hip.z
-
-        hip_rotation = math.degrees(
-            math.atan2(hip_dz, hip_dx)
-        )
-
-        rotation_difference = (
-            shoulder_rotation - hip_rotation
-        )
-
-        rotation_difference = (
-            rotation_difference + 180
-        ) % 360 - 180
-
-        return {
-            "shoulder_rotation": round(
-                shoulder_rotation, 2
-            ),
-            "hip_rotation": round(
-                hip_rotation, 2
-            ),
-            "rotation_difference": round(
-                rotation_difference, 2
-            )
-        }
-
-    # =====================================
-    # 6. ORIGINAL 2D HIP ANALYSIS
-    # =====================================
-
-    def analyze_hip(self, landmarks):
-
-        left_shoulder = landmarks[11]
-        left_hip = landmarks[23]
-        left_knee = landmarks[25]
-
-        right_shoulder = landmarks[12]
-        right_hip = landmarks[24]
-        right_knee = landmarks[26]
-
-        left_angle = self.calculate_angle(
-            left_shoulder,
-            left_hip,
-            left_knee
-        )
-
-        right_angle = self.calculate_angle(
-            right_shoulder,
-            right_hip,
-            right_knee
-        )
-
-        return {
-            "left_hip_angle": round(left_angle, 2),
-            "right_hip_angle": round(right_angle, 2)
-        }
-
-    # =====================================
-    # 7. ORIGINAL 2D ANGLE CALCULATION
+    # 7. 2D ANGLE CALCULATION
     # =====================================
 
     def calculate_angle(self, point_a, point_b, point_c):
 
-        angle = math.degrees(
-            math.atan2(
-                point_c.y - point_b.y,
-                point_c.x - point_b.x
-            ) -
-            math.atan2(
-                point_a.y - point_b.y,
-                point_a.x - point_b.x
+        try:
+
+            vector_1 = (
+                point_a.x - point_b.x,
+                point_a.y - point_b.y
             )
-        )
 
-        angle = abs(angle)
+            vector_2 = (
+                point_c.x - point_b.x,
+                point_c.y - point_b.y
+            )
 
-        if angle > 180:
-            angle = 360 - angle
+            dot_product = (
+                vector_1[0] * vector_2[0]
+                + vector_1[1] * vector_2[1]
+            )
 
-        return angle
+            magnitude_1 = math.hypot(*vector_1)
+            magnitude_2 = math.hypot(*vector_2)
+
+            denominator = magnitude_1 * magnitude_2
+
+            if denominator < 1e-8:
+                return 0.0
+
+            cosine = dot_product / denominator
+            cosine = max(-1.0, min(1.0, cosine))
+
+            return round(
+                math.degrees(math.acos(cosine)), 2
+            )
+
+        except (AttributeError, TypeError, ValueError):
+
+            return 0.0
 
     # =====================================
-    # 8. ORIGINAL 2D KNEE ANALYSIS
+    # 8. 3D ANGLE CALCULATION
+    # =====================================
+
+    def calculate_angle_3d(self, point_a, point_b, point_c):
+
+        try:
+
+            vector_1 = (
+                point_a.x - point_b.x,
+                point_a.y - point_b.y,
+                point_a.z - point_b.z
+            )
+
+            vector_2 = (
+                point_c.x - point_b.x,
+                point_c.y - point_b.y,
+                point_c.z - point_b.z
+            )
+
+            dot_product = sum(
+                a * b for a, b in zip(vector_1, vector_2)
+            )
+
+            magnitude_1 = math.sqrt(
+                sum(a * a for a in vector_1)
+            )
+
+            magnitude_2 = math.sqrt(
+                sum(a * a for a in vector_2)
+            )
+
+            denominator = magnitude_1 * magnitude_2
+
+            if denominator < 1e-8:
+                return 0.0
+
+            cosine = dot_product / denominator
+            cosine = max(-1.0, min(1.0, cosine))
+
+            return round(
+                math.degrees(math.acos(cosine)), 2
+            )
+
+        except (AttributeError, TypeError, ValueError):
+
+            return 0.0
+
+    # =====================================
+    # 9. 2D KNEE ANALYSIS
     # =====================================
 
     def analyze_knee(self, landmarks):
 
-        left_hip = landmarks[23]
-        left_knee = landmarks[25]
-        left_ankle = landmarks[27]
-
-        right_hip = landmarks[24]
-        right_knee = landmarks[26]
-        right_ankle = landmarks[28]
-
-        left_angle = self.calculate_angle(
-            left_hip,
-            left_knee,
-            left_ankle
-        )
-
-        right_angle = self.calculate_angle(
-            right_hip,
-            right_knee,
-            right_ankle
-        )
-
         return {
-            "left_knee_angle": round(left_angle, 2),
-            "right_knee_angle": round(right_angle, 2)
+            "left_knee_angle": self.calculate_angle(
+                landmarks[23], landmarks[25], landmarks[27]
+            ),
+
+            "right_knee_angle": self.calculate_angle(
+                landmarks[24], landmarks[26], landmarks[28]
+            )
         }
 
     # =====================================
-    # 9. 3D KNEE ANALYSIS
+    # 10. 3D KNEE ANALYSIS
     # =====================================
 
     def analyze_knee_3d(self, landmarks):
 
-        left_hip = landmarks[23]
-        left_knee = landmarks[25]
-        left_ankle = landmarks[27]
-
-        right_hip = landmarks[24]
-        right_knee = landmarks[26]
-        right_ankle = landmarks[28]
-
-        left_angle = self.calculate_angle_3d(
-            left_hip,
-            left_knee,
-            left_ankle
-        )
-
-        right_angle = self.calculate_angle_3d(
-            right_hip,
-            right_knee,
-            right_ankle
-        )
-
         return {
-            "left_knee_angle_3d": round(left_angle, 2),
-            "right_knee_angle_3d": round(right_angle, 2)
+            "left_knee_angle_3d": self.calculate_angle_3d(
+                landmarks[23], landmarks[25], landmarks[27]
+            ),
+
+            "right_knee_angle_3d": self.calculate_angle_3d(
+                landmarks[24], landmarks[26], landmarks[28]
+            )
         }
 
     # =====================================
-    # 10. STANDING DETECTION
+    # 11. 2D HIP ANALYSIS
+    # =====================================
+
+    def analyze_hip(self, landmarks):
+
+        return {
+            "left_hip_angle": self.calculate_angle(
+                landmarks[11], landmarks[23], landmarks[25]
+            ),
+
+            "right_hip_angle": self.calculate_angle(
+                landmarks[12], landmarks[24], landmarks[26]
+            )
+        }
+
+    # =====================================
+    # 12. 3D HIP ANALYSIS
+    # =====================================
+
+    def analyze_hip_3d(self, landmarks):
+
+        return {
+            "left_hip_angle_3d": self.calculate_angle_3d(
+                landmarks[11], landmarks[23], landmarks[25]
+            ),
+
+            "right_hip_angle_3d": self.calculate_angle_3d(
+                landmarks[12], landmarks[24], landmarks[26]
+            )
+        }
+
+    # =====================================
+    # 13. TRUNK INCLINATION
+    # =====================================
+
+    def analyze_trunk_inclination(self, landmarks):
+
+        try:
+
+            shoulder_x = (
+                landmarks[11].x + landmarks[12].x
+            ) / 2
+
+            shoulder_y = (
+                landmarks[11].y + landmarks[12].y
+            ) / 2
+
+            shoulder_z = (
+                landmarks[11].z + landmarks[12].z
+            ) / 2
+
+            hip_x = (
+                landmarks[23].x + landmarks[24].x
+            ) / 2
+
+            hip_y = (
+                landmarks[23].y + landmarks[24].y
+            ) / 2
+
+            hip_z = (
+                landmarks[23].z + landmarks[24].z
+            ) / 2
+
+            dx = shoulder_x - hip_x
+            dy = hip_y - shoulder_y
+            dz = shoulder_z - hip_z
+
+            forward_backward = math.degrees(
+                math.atan2(dz, abs(dy) + 1e-8)
+            )
+
+            left_right = math.degrees(
+                math.atan2(dx, abs(dy) + 1e-8)
+            )
+
+            total = math.degrees(
+                math.atan2(
+                    math.sqrt(dx ** 2 + dz ** 2),
+                    abs(dy) + 1e-8
+                )
+            )
+
+            return {
+                "trunk_inclination_3d": round(total, 2),
+                "forward_backward_angle": round(
+                    forward_backward, 2
+                ),
+                "left_right_angle": round(left_right, 2)
+            }
+
+        except (AttributeError, TypeError, ValueError):
+
+            return {
+                "trunk_inclination_3d": 0.0,
+                "forward_backward_angle": 0.0,
+                "left_right_angle": 0.0
+            }
+
+    # =====================================
+    # 14. TRUNK DIRECTION
+    # =====================================
+
+    def analyze_trunk_direction(self, landmarks):
+
+        data = self.analyze_trunk_inclination(landmarks)
+
+        forward_angle = data["forward_backward_angle"]
+        side_angle = data["left_right_angle"]
+
+        threshold = 8.0
+
+        if forward_angle > threshold:
+            forward_direction = "Forward"
+        elif forward_angle < -threshold:
+            forward_direction = "Backward"
+        else:
+            forward_direction = "Neutral"
+
+        if side_angle > threshold:
+            side_direction = "Right"
+        elif side_angle < -threshold:
+            side_direction = "Left"
+        else:
+            side_direction = "Neutral"
+
+        return {
+            "forward_backward_angle": forward_angle,
+            "left_right_angle": side_angle,
+            "forward_direction": forward_direction,
+            "side_direction": side_direction
+        }
+
+    # =====================================
+    # 15. BODY ROTATION
+    # =====================================
+
+    def analyze_body_rotation(self, landmarks):
+
+        try:
+
+            shoulder_dx = (
+                landmarks[12].x - landmarks[11].x
+            )
+
+            shoulder_dz = (
+                landmarks[12].z - landmarks[11].z
+            )
+
+            hip_dx = (
+                landmarks[24].x - landmarks[23].x
+            )
+
+            hip_dz = (
+                landmarks[24].z - landmarks[23].z
+            )
+
+            shoulder_rotation = math.degrees(
+                math.atan2(shoulder_dz, shoulder_dx)
+            )
+
+            hip_rotation = math.degrees(
+                math.atan2(hip_dz, hip_dx)
+            )
+
+            difference = (
+                shoulder_rotation - hip_rotation + 180
+            ) % 360 - 180
+
+            return {
+                "shoulder_rotation": round(
+                    shoulder_rotation, 2
+                ),
+                "hip_rotation": round(hip_rotation, 2),
+                "rotation_difference": round(difference, 2)
+            }
+
+        except (AttributeError, TypeError, ValueError):
+
+            return {
+                "shoulder_rotation": 0.0,
+                "hip_rotation": 0.0,
+                "rotation_difference": 0.0
+            }
+
+    # =====================================
+    # 16. STANDING AND SITTING DETECTION
     # =====================================
 
     def detect_standing(self, landmarks):
+
+        if not self.valid_landmarks(
+            landmarks,
+            required=[11, 12, 23, 24, 25, 26, 27, 28]
+        ):
+
+            return {
+                "movement": self.current_movement,
+                "is_standing": self.current_movement == "Standing",
+                "is_sitting": self.current_movement == "Sitting",
+                "averaged_angles": {}
+            }
 
         hip_data = self.analyze_hip_3d(landmarks)
         knee_data = self.analyze_knee_3d(landmarks)
@@ -407,32 +483,29 @@ class MovementAnalyzer:
 
         left_hip, right_hip, left_knee, right_knee, trunk = averaged
 
+        average_hip = (left_hip + right_hip) / 2
+        average_knee = (left_knee + right_knee) / 2
+
         if self.current_movement == "Standing":
 
             standing = (
-                left_hip >= 140 and
-                right_hip >= 140 and
-                left_knee >= 135 and
-                right_knee >= 135 and
-                trunk <= 35
+                average_hip >= 130
+                and average_knee >= 125
+                and trunk <= 45
             )
 
         else:
 
             standing = (
-                left_hip >= 150 and
-                right_hip >= 150 and
-                left_knee >= 145 and
-                right_knee >= 145 and
-                trunk <= 25
+                average_hip >= 140
+                and average_knee >= 135
+                and trunk <= 40
             )
 
         sitting = (
-            55 <= left_hip <= 120 and
-            55 <= right_hip <= 120 and
-            55 <= left_knee <= 130 and
-            55 <= right_knee <= 130 and
-            trunk <= 50
+            55 <= average_hip <= 125
+            and 55 <= average_knee <= 140
+            and trunk <= 55
         )
 
         if standing:
@@ -456,12 +529,19 @@ class MovementAnalyzer:
                 self.candidate_state = detected_movement
                 self.candidate_since = time.monotonic()
 
-            elif time.monotonic() - self.candidate_since >= 0.7:
+            elif (
+                self.candidate_since is not None
+                and time.monotonic() - self.candidate_since
+                >= self.posture_debounce
+            ):
 
                 self.current_movement = detected_movement
 
                 self.candidate_state = None
                 self.candidate_since = None
+
+                if self.current_movement == "Sitting":
+                    self.reset_walking_history()
 
         return {
             "movement": self.current_movement,
@@ -477,10 +557,10 @@ class MovementAnalyzer:
         }
 
     # =====================================
-    # 11. WALKING RESULT HELPER
+    # 17. EMPTY WALKING RESULT
     # =====================================
 
-    def empty_walking_result(self, direction="Unknown"):
+    def empty_walking_result(self, direction="Stationary"):
 
         return {
             "is_walking": False,
@@ -492,21 +572,35 @@ class MovementAnalyzer:
             "left_knee_change": 0.0,
             "right_knee_change": 0.0,
             "horizontal_change": 0.0,
-            "body_scale_change": 0.0
+            "body_scale_change": 0.0,
+            "shoulder_width_change": 0.0,
+            "depth_change": 0.0,
+            "separation_change": 0.0,
+            "vertical_alternations": 0,
+            "left_vertical_reversals": 0,
+            "right_vertical_reversals": 0,
+            "left_foot_lift": 0.0,
+            "right_foot_lift": 0.0,
+            "individual_alternation": False,
+            "activity": "Stationary"
         }
 
     # =====================================
-    # 12. WALKING MOVEMENT RANGE
+    # 18. RESET WALKING HISTORY
+    # =====================================
+
+    def reset_walking_history(self):
+
+        self.walking_history.clear()
+        self.current_walking_direction = "Stationary"
+        self.current_activity = "Stationary"
+
+    # =====================================
+    # 19. MOVEMENT RANGE
     # =====================================
 
     @staticmethod
-    def coordinate_range(points, axis):
-
-        values = [
-            point[axis]
-            for point in points
-            if point is not None
-        ]
+    def coordinate_range(values):
 
         if len(values) < 3:
             return 0.0
@@ -514,11 +608,11 @@ class MovementAnalyzer:
         return max(values) - min(values)
 
     # =====================================
-    # 13. MOVEMENT REVERSAL COUNT
+    # 20. COUNT MOVEMENT REVERSALS
     # =====================================
 
     @staticmethod
-    def count_reversals(values, threshold=0.015):
+    def count_reversals(values, threshold=0.012):
 
         if len(values) < 5:
             return 0
@@ -535,105 +629,49 @@ class MovementAnalyzer:
             elif difference <= -threshold:
                 directions.append(-1)
 
+            else:
+                directions.append(0)
+
         reversals = 0
+        previous_direction = 0
 
-        for i in range(1, len(directions)):
+        for direction in directions:
 
-            if directions[i] != directions[i - 1]:
+            if direction == 0:
+                continue
+
+            if (
+                previous_direction != 0
+                and direction != previous_direction
+            ):
                 reversals += 1
+
+            previous_direction = direction
 
         return reversals
 
     # =====================================
-    # 14. FOUR-DIRECTION WALKING DETECTION
+    # 21. WALKING DETECTION
     # =====================================
 
     def analyze_walking(self, landmarks):
-        """
-        Experimental webcam walking detection.
 
-        Supports:
-            - Stationary standing
-            - Forward walking
-            - Backward walking
-            - Left walking
-            - Right walking
-            - Walking in place
+        if self.current_movement == "Sitting":
 
-        Supports front-facing and side-facing views.
-
-        Uses:
-            - Relative ankle movement
-            - Knee-angle variation
-            - Alternating leg movement
-            - Body-center displacement
-            - Body-scale changes
-
-        MediaPipe Z is estimated depth,
-        not physical distance.
-        """
-
-        # =====================================
-        # 1. VALIDATE LANDMARKS
-        # =====================================
-
-        if landmarks is None or len(landmarks) < 33:
-
-            self.walking_history.clear()
-
+            self.reset_walking_history()
             return self.empty_walking_result()
 
-        # Shoulders and hips must be visible.
-        required_points = [11, 12, 23, 24]
+        required = [11, 12, 23, 24, 25, 26, 27, 28]
 
-        for index in required_points:
+        if not self.valid_landmarks(
+            landmarks,
+            required=required
+        ):
 
-            visibility = getattr(
-                landmarks[index],
-                "visibility",
-                1.0
-            )
-
-            if visibility is None or visibility < 0.5:
-
-                self.walking_history.clear()
-
-                return self.empty_walking_result()
+            return self.empty_walking_result("Detecting")
 
         # =====================================
-        # 2. CHECK LEG VISIBILITY
-        # =====================================
-
-        left_visibility = getattr(
-            landmarks[27],
-            "visibility",
-            1.0
-        )
-
-        right_visibility = getattr(
-            landmarks[28],
-            "visibility",
-            1.0
-        )
-
-        left_visible = (
-            left_visibility is not None
-            and left_visibility >= 0.3
-        )
-
-        right_visible = (
-            right_visibility is not None
-            and right_visibility >= 0.3
-        )
-
-        if not left_visible and not right_visible:
-
-            self.walking_history.clear()
-
-            return self.empty_walking_result()
-
-        # =====================================
-        # 3. HIP CENTER
+        # 21.1 BODY CENTER
         # =====================================
 
         hip_x = (
@@ -649,91 +687,86 @@ class MovementAnalyzer:
         ) / 2
 
         # =====================================
-        # 4. BODY SCALE
+        # 21.2 APPARENT BODY SIZE
         # =====================================
+        # Use the visible body bounding box.
+        # Unlike shoulder-to-hip distance, this
+        # changes when the person approaches
+        # or moves away from the camera.
 
-        body_height = (
-            max(
-                landmarks[i].y
-                for i in [11, 12, 23, 24, 25, 26]
-            )
-            -
-            min(
-                landmarks[i].y
-                for i in [11, 12, 23, 24, 25, 26]
-            )
+        body_indices = [
+            11, 12, 23, 24, 25, 26, 27, 28
+        ]
+
+        body_y_values = [
+            landmarks[i].y for i in body_indices
+        ]
+
+        body_x_values = [
+            landmarks[i].x for i in body_indices
+        ]
+
+        apparent_height = (
+            max(body_y_values) - min(body_y_values)
+        )
+
+        apparent_width = (
+            max(body_x_values) - min(body_x_values)
+        )
+
+        shoulder_width = abs(
+            landmarks[12].x - landmarks[11].x
+        )
+
+        # Use shoulder-to-hip height only as a
+        # fallback for checking whether pose is usable.
+
+        shoulder_y = (
+            landmarks[11].y + landmarks[12].y
+        ) / 2
+
+        torso_height = abs(shoulder_y - hip_y)
+
+        if (
+            torso_height < self.minimum_body_height
+            or apparent_height < 0.08
+        ):
+
+            return self.empty_walking_result("Detecting")
+
+        # =====================================
+        # 21.3 NORMALIZED ANKLE POSITIONS
+        # =====================================
+        # Ankle Y is normalized by apparent body
+        # height. Raising a foot makes its relative
+        # ankle Y value smaller.
+
+        left_ankle = (
+            (landmarks[27].x - hip_x) / apparent_height,
+            (landmarks[27].y - hip_y) / apparent_height,
+            (landmarks[27].z - hip_z) / apparent_height
+        )
+
+        right_ankle = (
+            (landmarks[28].x - hip_x) / apparent_height,
+            (landmarks[28].y - hip_y) / apparent_height,
+            (landmarks[28].z - hip_z) / apparent_height
         )
 
         # =====================================
-        # 5. RELATIVE ANKLE POSITIONS
+        # 21.4 KNEE ANGLES
         # =====================================
 
-        left_ankle = None
-        right_ankle = None
+        left_knee = self.calculate_angle(
+            landmarks[23], landmarks[25], landmarks[27]
+        )
 
-        if left_visible:
-
-            left_ankle = (
-                landmarks[27].x - hip_x,
-                landmarks[27].y - hip_y,
-                landmarks[27].z - hip_z
-            )
-
-        if right_visible:
-
-            right_ankle = (
-                landmarks[28].x - hip_x,
-                landmarks[28].y - hip_y,
-                landmarks[28].z - hip_z
-            )
+        right_knee = self.calculate_angle(
+            landmarks[24], landmarks[26], landmarks[28]
+        )
 
         # =====================================
-        # 6. KNEE ANGLES
-        # =====================================
-
-        left_knee = None
-        right_knee = None
-
-        if left_visible:
-
-            left_knee_visibility = getattr(
-                landmarks[25],
-                "visibility",
-                1.0
-            )
-
-            if (
-                left_knee_visibility is not None
-                and left_knee_visibility >= 0.3
-            ):
-
-                left_knee = self.calculate_angle_3d(
-                    landmarks[23],
-                    landmarks[25],
-                    landmarks[27]
-                )
-
-        if right_visible:
-
-            right_knee_visibility = getattr(
-                landmarks[26],
-                "visibility",
-                1.0
-            )
-
-            if (
-                right_knee_visibility is not None
-                and right_knee_visibility >= 0.3
-            ):
-
-                right_knee = self.calculate_angle_3d(
-                    landmarks[24],
-                    landmarks[26],
-                    landmarks[28]
-                )
-
-        # =====================================
-        # 7. SAVE FRAME HISTORY
+        # 21.5 STORE FRAME HISTORY
         # =====================================
 
         self.walking_history.append({
@@ -742,61 +775,45 @@ class MovementAnalyzer:
             "center_y": hip_y,
             "center_z": hip_z,
 
-            "body_height": body_height,
+            "body_height": torso_height,
+            "apparent_height": apparent_height,
+            "apparent_width": apparent_width,
+            "shoulder_width": shoulder_width,
 
             "left": left_ankle,
             "right": right_ankle,
 
             "left_knee": left_knee,
-            "right_knee": right_knee,
-
-            "left_visible": left_visible,
-            "right_visible": right_visible
+            "right_knee": right_knee
 
         })
 
-        history = list(self.walking_history)[-30:]
+        history = list(self.walking_history)
 
-        # Allow history to build before deciding.
-
-        if len(history) < 15:
+        if len(history) < self.walking_warmup:
 
             return self.empty_walking_result("Detecting")
 
-        # =====================================
-        # 8. GET RELIABLE LEG HISTORY
-        # =====================================
-
-        left_points = [
-            item["left"]
-            for item in history
-            if item["left"] is not None
-        ]
-
-        right_points = [
-            item["right"]
-            for item in history
-            if item["right"] is not None
-        ]
-
-        left_reliable = len(left_points) >= 8
-        right_reliable = len(right_points) >= 8
-
-        if not left_reliable and not right_reliable:
-
-            return self.empty_walking_result("Unknown")
+        history = history[-self.walking_window:]
 
         # =====================================
-        # 9. CALCULATE 3D LEG MOVEMENT
+        # 21.6 INDIVIDUAL LEG MOVEMENT
         # =====================================
+
+        left_points = [item["left"] for item in history]
+        right_points = [item["right"] for item in history]
 
         left_ranges = [
-            self.coordinate_range(left_points, axis)
+            self.coordinate_range([
+                point[axis] for point in left_points
+            ])
             for axis in range(3)
         ]
 
         right_ranges = [
-            self.coordinate_range(right_points, axis)
+            self.coordinate_range([
+                point[axis] for point in right_points
+            ])
             for axis in range(3)
         ]
 
@@ -808,259 +825,466 @@ class MovementAnalyzer:
             sum(value ** 2 for value in right_ranges)
         )
 
-        reliable_movements = []
-
-        if left_reliable:
-            reliable_movements.append(left_movement)
-
-        if right_reliable:
-            reliable_movements.append(right_movement)
-
         average_leg_movement = (
-            sum(reliable_movements) / len(reliable_movements)
+            left_movement + right_movement
+        ) / 2
+
+        maximum_leg_movement = max(
+            left_movement, right_movement
         )
 
-        maximum_leg_movement = max(reliable_movements)
+        minimum_leg_movement = min(
+            left_movement, right_movement
+        )
 
         # =====================================
-        # 10. KNEE FLEXION VARIATION
+        # 21.7 KNEE MOVEMENT
         # =====================================
 
-        left_knee_values = [
-            item["left_knee"]
-            for item in history
-            if item["left_knee"] is not None
+        left_knee_change = self.coordinate_range([
+            item["left_knee"] for item in history
+        ])
+
+        right_knee_change = self.coordinate_range([
+            item["right_knee"] for item in history
+        ])
+
+        maximum_knee_change = max(
+            left_knee_change, right_knee_change
+        )
+
+        # =====================================
+        # 21.8 LEG ALTERNATION
+        # =====================================
+
+        alternating_steps = 0
+        separation_change = 0.0
+
+        for axis in (0, 1, 2):
+
+            separation = [
+                item["left"][axis] - item["right"][axis]
+                for item in history
+            ]
+
+            current_range = self.coordinate_range(separation)
+
+            current_reversals = self.count_reversals(
+                separation,
+                self.reversal_threshold
+            )
+
+            alternating_steps = max(
+                alternating_steps, current_reversals
+            )
+
+            separation_change = max(
+                separation_change, current_range
+            )
+
+        # =====================================
+        # 21.9 VERTICAL FOOT MOVEMENT
+        # =====================================
+
+        left_foot_y = [
+            item["left"][1] for item in history
         ]
 
-        right_knee_values = [
-            item["right_knee"]
-            for item in history
-            if item["right_knee"] is not None
+        right_foot_y = [
+            item["right"][1] for item in history
         ]
 
-        left_knee_range = (
-            max(left_knee_values) - min(left_knee_values)
-            if len(left_knee_values) >= 5
-            else 0.0
-        )
-
-        right_knee_range = (
-            max(right_knee_values) - min(right_knee_values)
-            if len(right_knee_values) >= 5
-            else 0.0
-        )
-
-        reliable_knee_changes = []
-
-        if left_reliable and len(left_knee_values) >= 5:
-            reliable_knee_changes.append(left_knee_range)
-
-        if right_reliable and len(right_knee_values) >= 5:
-            reliable_knee_changes.append(right_knee_range)
-
-        maximum_knee_change = (
-            max(reliable_knee_changes)
-            if reliable_knee_changes
-            else 0.0
-        )
-
-        # =====================================
-        # 11. ALTERNATING LEG MOVEMENT
-        # =====================================
-
-        transitions = 0
-
-        paired_frames = [
-            item
-            for item in history
-            if (
-                item["left"] is not None
-                and item["right"] is not None
+        vertical_separation = [
+            left - right
+            for left, right in zip(
+                left_foot_y, right_foot_y
             )
         ]
 
-        if len(paired_frames) >= 8:
+        vertical_separation_change = self.coordinate_range(
+            vertical_separation
+        )
 
-            separation_axes = []
+        vertical_alternations = self.count_reversals(
+            vertical_separation,
+            self.reversal_threshold
+        )
 
-            for axis in range(3):
+        left_vertical_reversals = self.count_reversals(
+            left_foot_y,
+            self.reversal_threshold
+        )
 
-                separation = [
-                    item["left"][axis] - item["right"][axis]
-                    for item in paired_frames
-                ]
+        right_vertical_reversals = self.count_reversals(
+            right_foot_y,
+            self.reversal_threshold
+        )
 
-                separation_axes.append(separation)
+        # Foot-lift ranges measure vertical ankle
+        # movement relative to the hip.
 
-            best_separation = max(
-                separation_axes,
-                key=lambda values: max(values) - min(values)
+        left_foot_lift = self.coordinate_range(left_foot_y)
+        right_foot_lift = self.coordinate_range(right_foot_y)
+
+        # Alternating foot movement should involve
+        # both feet, not just one noisy landmark.
+
+        individual_alternation = (
+            left_vertical_reversals >= 2
+            and right_vertical_reversals >= 2
+        )
+
+        # Check whether the feet take turns being
+        # higher than one another.
+
+        left_higher_count = sum(
+            1 for left, right in zip(
+                left_foot_y, right_foot_y
             )
+            if left < right
+        )
 
-            transitions = self.count_reversals(
-                best_separation,
-                threshold=0.015
-            )
+        right_higher_count = len(vertical_separation) - left_higher_count
 
-        alternating = transitions >= 3
-
-        # =====================================
-        # 12. FRONT-FACING WALKING
-        # =====================================
-
-        front_walking = (
-
-            average_leg_movement >= 0.035
-
-            and maximum_leg_movement >= 0.055
-
-            and (
-                transitions >= 3
-                or maximum_knee_change >= 12.0
-            )
-
+        has_both_leg_phases = (
+            left_higher_count >= 3
+            and right_higher_count >= 3
         )
 
         # =====================================
-        # 13. SIDE-FACING WALKING
+        # 21.10 BODY DISPLACEMENT AND SCALE
         # =====================================
 
-        side_walking = (
+        endpoint_count = min(6, len(history))
 
-            maximum_leg_movement >= 0.060
+        first_frames = history[:endpoint_count]
+        last_frames = history[-endpoint_count:]
 
-            and maximum_knee_change >= 12.0
+        def average_value(frames, key):
 
-        ) or (
+            return sum(
+                item[key] for item in frames
+            ) / len(frames)
 
-            maximum_leg_movement >= 0.070
-
-            and transitions >= 3
-
+        first_center_x = average_value(
+            first_frames, "center_x"
         )
 
-        # =====================================
-        # 14. FINAL WALKING DECISION
-        # =====================================
-
-        is_walking = (
-            front_walking or side_walking
+        last_center_x = average_value(
+            last_frames, "center_x"
         )
 
-        # =====================================
-        # 15. GLOBAL BODY MOVEMENT
-        # =====================================
+        first_center_z = average_value(
+            first_frames, "center_z"
+        )
 
-        first = history[0]
-        last = history[-1]
+        last_center_z = average_value(
+            last_frames, "center_z"
+        )
+
+        first_body_height = average_value(
+            first_frames, "body_height"
+        )
+
+        last_body_height = average_value(
+            last_frames, "body_height"
+        )
+
+        first_apparent_height = average_value(
+            first_frames, "apparent_height"
+        )
+
+        last_apparent_height = average_value(
+            last_frames, "apparent_height"
+        )
+
+        first_apparent_width = average_value(
+            first_frames, "apparent_width"
+        )
+
+        last_apparent_width = average_value(
+            last_frames, "apparent_width"
+        )
+
+        first_shoulder_width = average_value(
+            first_frames, "shoulder_width"
+        )
+
+        last_shoulder_width = average_value(
+            last_frames, "shoulder_width"
+        )
 
         horizontal_change = (
-            last["center_x"] - first["center_x"]
-        )
+            last_center_x - first_center_x
+        ) / max(first_apparent_height, 0.001)
 
-        vertical_change = (
-            last["center_y"] - first["center_y"]
-        )
+        # Keep this value for diagnostics only.
+        # MediaPipe relative Z can be noisy and is
+        # not used alone to decide camera distance.
 
         depth_change = (
-            last["center_z"] - first["center_z"]
+            last_center_z - first_center_z
+        ) / max(first_body_height, 0.001)
+
+        # Apparent body height change:
+        # positive = body appears larger.
+        # negative = body appears smaller.
+
+        body_scale_change = (
+            last_apparent_height - first_apparent_height
+        ) / max(first_apparent_height, 0.001)
+
+        shoulder_width_change = (
+            last_shoulder_width - first_shoulder_width
+        ) / max(first_shoulder_width, 0.001)
+
+        apparent_width_change = (
+            last_apparent_width - first_apparent_width
+        ) / max(first_apparent_width, 0.001)
+
+        # =====================================
+        # 21.11 WALKING INDICATORS
+        # =====================================
+
+        enough_leg_movement = (
+            maximum_leg_movement >= self.minimum_leg_movement
         )
 
-        first_height = first["body_height"]
-        last_height = last["body_height"]
+        enough_knee_movement = (
+            maximum_knee_change >= self.minimum_walking_knee_change
+        )
 
-        scale_change = (
+        enough_individual_leg_movement = (
+            minimum_leg_movement
+            >= self.minimum_individual_leg_movement
+        )
 
-            (last_height - first_height) / first_height
+        enough_alternation = (
+            alternating_steps >= self.minimum_alternations
+            and separation_change >= self.minimum_leg_separation
+        )
 
-            if first_height > 0.001
+        enough_vertical_alternation = (
+            vertical_alternations >= self.minimum_alternations
+            and vertical_separation_change
+            >= self.minimum_vertical_alternation
+        )
 
-            else 0.0
+        enough_foot_lifting = (
+            left_foot_lift >= self.minimum_foot_lift
+            and right_foot_lift >= self.minimum_foot_lift
+        )
 
+        enough_foot_reversals = (
+            left_vertical_reversals >= self.minimum_foot_alternation
+            and right_vertical_reversals >= self.minimum_foot_alternation
+        )
+
+        has_alternating_steps = (
+            enough_alternation
+            or enough_vertical_alternation
+            or individual_alternation
+            or (
+                enough_foot_lifting
+                and enough_foot_reversals
+                and has_both_leg_phases
+            )
         )
 
         # =====================================
-        # 16. FOUR-DIRECTION CLASSIFICATION
+        # 21.12 WALKING CLASSIFICATION
         # =====================================
 
-        walking_direction = "Stationary"
+        normal_walking = (
+            enough_leg_movement
+            and enough_knee_movement
+            and has_alternating_steps
+            and (
+                enough_individual_leg_movement
+                or maximum_leg_movement >= 0.16
+            )
+        )
+
+        side_walking = (
+            maximum_leg_movement >= self.minimum_side_movement
+            and maximum_knee_change
+            >= self.minimum_walking_knee_change
+            and has_alternating_steps
+        )
+
+        # More sensitive in-place detection:
+        # alternating ankle lifting and knee movement
+        # are the main indicators. Body displacement
+        # is not required.
+
+        in_place_walking = (
+            enough_foot_lifting
+            and has_both_leg_phases
+            and (
+                enough_foot_reversals
+                or enough_vertical_alternation
+                or individual_alternation
+            )
+            and maximum_knee_change
+            >= self.minimum_in_place_knee_change
+        )
+
+        is_walking = (
+            normal_walking
+            or side_walking
+            or in_place_walking
+        )
+
+        # =====================================
+        # 21.13 MOVEMENT DIRECTION
+        # =====================================
+
+        direction = "Stationary"
 
         if is_walking:
 
-            # Walking toward webcam.
+            horizontal_strength = abs(horizontal_change)
 
-            if scale_change >= 0.10:
+            horizontal_movement = (
+                horizontal_strength
+                >= self.location_change_threshold
+            )
 
-                walking_direction = "Forward"
+            # Both body height and width should
+            # generally increase or decrease when
+            # the person moves toward/away from
+            # a stationary camera.
 
-            # Walking away from webcam.
+            approaching = (
+                body_scale_change
+                >= self.minimum_apparent_height_change
+                and (
+                    shoulder_width_change
+                    >= self.minimum_shoulder_width_change
+                    or apparent_width_change
+                    >= self.minimum_shoulder_width_change
+                )
+            )
 
-            elif scale_change <= -0.10:
+            moving_away = (
+                body_scale_change
+                <= -self.minimum_apparent_height_change
+                and (
+                    shoulder_width_change
+                    <= -self.minimum_shoulder_width_change
+                    or apparent_width_change
+                    <= -self.minimum_shoulder_width_change
+                )
+            )
 
-                walking_direction = "Backward"
+            if horizontal_movement:
 
-            # Walking toward right side of image.
+                direction = (
+                    "Right"
+                    if horizontal_change > 0
+                    else "Left"
+                )
 
-            elif horizontal_change >= 0.04:
+            elif approaching:
 
-                walking_direction = "Right"
+                direction = "Forward"
 
-            # Walking toward left side of image.
+            elif moving_away:
 
-            elif horizontal_change <= -0.04:
+                direction = "Backward"
 
-                walking_direction = "Left"
+            elif in_place_walking:
 
-            # Walking without significant global movement.
+                direction = "In Place"
+
+            elif has_alternating_steps:
+
+                direction = "In Place"
 
             else:
 
-                walking_direction = "In Place"
+                direction = "Stationary"
 
         # =====================================
-        # 17. MOVEMENT SCORE
+        # 21.14 INDEPENDENT ACTIVITY
         # =====================================
 
-        movement_score = average_leg_movement
+        if not is_walking:
+
+            activity = "Stationary"
+
+        elif direction == "In Place":
+
+            activity = "Walking in Place"
+
+        else:
+
+            activity = "Walking"
+
+        self.current_walking_direction = direction
+        self.current_activity = activity
 
         # =====================================
-        # 18. RETURN RESULTS
+        # 21.15 MOVEMENT SCORE
+        # =====================================
+
+        movement_score = (
+            average_leg_movement * 250
+            + maximum_knee_change * 0.8
+            + alternating_steps * 4
+        )
+
+        movement_score = min(100.0, movement_score)
+
+        if not is_walking:
+            movement_score = 0.0
+
+        # =====================================
+        # 21.16 RETURN RESULTS
         # =====================================
 
         return {
 
             "is_walking": is_walking,
 
-            "walking_direction": walking_direction,
+            "activity": activity,
 
-            "movement_score": round(
-                movement_score, 4
+            "walking_direction": direction,
+
+            "movement_score": round(movement_score, 2),
+
+            "alternating_steps": alternating_steps,
+
+            "left_leg_movement": round(left_movement, 4),
+
+            "right_leg_movement": round(right_movement, 4),
+
+            "left_knee_change": round(left_knee_change, 2),
+
+            "right_knee_change": round(right_knee_change, 2),
+
+            "horizontal_change": round(horizontal_change, 4),
+
+            "body_scale_change": round(body_scale_change, 4),
+
+            "shoulder_width_change": round(
+                shoulder_width_change, 4
             ),
 
-            "alternating_steps": transitions,
+            "depth_change": round(depth_change, 4),
 
-            "left_leg_movement": round(
-                left_movement, 4
-            ),
+            "separation_change": round(separation_change, 4),
 
-            "right_leg_movement": round(
-                right_movement, 4
-            ),
+            "vertical_alternations": vertical_alternations,
 
-            "left_knee_change": round(
-                left_knee_range, 2
-            ),
+            "left_vertical_reversals": left_vertical_reversals,
 
-            "right_knee_change": round(
-                right_knee_range, 2
-            ),
+            "right_vertical_reversals": right_vertical_reversals,
 
-            "horizontal_change": round(
-                horizontal_change, 4
-            ),
+            "left_foot_lift": round(left_foot_lift, 4),
 
-            "body_scale_change": round(
-                scale_change, 4
-            )
+            "right_foot_lift": round(right_foot_lift, 4),
+
+            "individual_alternation": individual_alternation
 
         }

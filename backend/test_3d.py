@@ -59,6 +59,7 @@ print("SafeStep AI - Complete 3D Movement Analysis")
 try:
 
     if not camera.is_available():
+
         print("Webcam not available!")
 
     else:
@@ -225,7 +226,7 @@ try:
                 ]
 
                 # =================================
-                # STANDING DETECTION
+                # STANDING / SITTING DETECTION
                 # =================================
 
                 standing_results = analyzer.detect_standing(world)
@@ -236,11 +237,21 @@ try:
                 # WALKING DETECTION
                 # =================================
 
-                walking_results = analyzer.analyze_walking(person)
+                if movement == "Sitting":
+
+                    walking_results = analyzer.empty_walking_result(
+                        "Stationary"
+                    )
+
+                else:
+
+                    walking_results = analyzer.analyze_walking(person)
 
                 walking_direction = walking_results[
                     "walking_direction"
                 ]
+
+                is_walking = walking_results["is_walking"]
 
                 # =================================
                 # DISPLAY MEASUREMENTS
@@ -248,7 +259,7 @@ try:
 
                 measurements = [
                     f"Posture: {movement}",
-                    f"Walking: {'Yes' if walking_results['is_walking'] else 'No'}",
+                    f"Walking: {'Yes' if is_walking else 'No'}",
                     f"Direction: {walking_direction}",
                     f"Movement Score: {walking_results['movement_score']}",
                     f"Left Leg Movement: {walking_results['left_leg_movement']}",
@@ -288,7 +299,7 @@ try:
 
                     print(
                         f"Posture: {movement} | "
-                        f"Walking: {walking_results['is_walking']} | "
+                        f"Walking: {is_walking} | "
                         f"Direction: {walking_direction} | "
                         f"Score: {walking_results['movement_score']} | "
                         f"Left Leg: {walking_results['left_leg_movement']} | "
