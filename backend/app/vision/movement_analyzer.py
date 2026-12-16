@@ -80,12 +80,12 @@ class MovementAnalyzer:
 
         self.in_place_knee_threshold = 9.0
 
-        # New thresholds for in-place walking.
+        # In-place walking thresholds.
         self.minimum_foot_lift = 0.025
         self.minimum_foot_alternation = 2
         self.minimum_in_place_knee_change = 6.0
 
-        # New thresholds for camera-distance movement.
+        # Camera-distance movement thresholds.
         self.minimum_apparent_height_change = 0.045
         self.minimum_shoulder_width_change = 0.025
 
@@ -114,6 +114,7 @@ class MovementAnalyzer:
             return False
 
         if required is not None:
+
             return all(
                 self.is_visible(landmarks[index])
                 for index in required
@@ -372,15 +373,19 @@ class MovementAnalyzer:
 
         if forward_angle > threshold:
             forward_direction = "Forward"
+
         elif forward_angle < -threshold:
             forward_direction = "Backward"
+
         else:
             forward_direction = "Neutral"
 
         if side_angle > threshold:
             side_direction = "Right"
+
         elif side_angle < -threshold:
             side_direction = "Left"
+
         else:
             side_direction = "Neutral"
 
@@ -592,7 +597,9 @@ class MovementAnalyzer:
     def reset_walking_history(self):
 
         self.walking_history.clear()
+
         self.current_walking_direction = "Stationary"
+
         self.current_activity = "Stationary"
 
     # =====================================
@@ -659,6 +666,7 @@ class MovementAnalyzer:
         if self.current_movement == "Sitting":
 
             self.reset_walking_history()
+
             return self.empty_walking_result()
 
         required = [11, 12, 23, 24, 25, 26, 27, 28]
@@ -668,7 +676,10 @@ class MovementAnalyzer:
             required=required
         ):
 
-            return self.empty_walking_result("Detecting")
+            result = self.empty_walking_result("Detecting")
+            result["activity"] = "Detecting"
+
+            return result
 
         # =====================================
         # 21.1 BODY CENTER
@@ -689,10 +700,6 @@ class MovementAnalyzer:
         # =====================================
         # 21.2 APPARENT BODY SIZE
         # =====================================
-        # Use the visible body bounding box.
-        # Unlike shoulder-to-hip distance, this
-        # changes when the person approaches
-        # or moves away from the camera.
 
         body_indices = [
             11, 12, 23, 24, 25, 26, 27, 28
@@ -718,9 +725,6 @@ class MovementAnalyzer:
             landmarks[12].x - landmarks[11].x
         )
 
-        # Use shoulder-to-hip height only as a
-        # fallback for checking whether pose is usable.
-
         shoulder_y = (
             landmarks[11].y + landmarks[12].y
         ) / 2
@@ -732,14 +736,14 @@ class MovementAnalyzer:
             or apparent_height < 0.08
         ):
 
-            return self.empty_walking_result("Detecting")
+            result = self.empty_walking_result("Detecting")
+            result["activity"] = "Detecting"
+
+            return result
 
         # =====================================
         # 21.3 NORMALIZED ANKLE POSITIONS
         # =====================================
-        # Ankle Y is normalized by apparent body
-        # height. Raising a foot makes its relative
-        # ankle Y value smaller.
 
         left_ankle = (
             (landmarks[27].x - hip_x) / apparent_height,
@@ -792,7 +796,10 @@ class MovementAnalyzer:
 
         if len(history) < self.walking_warmup:
 
-            return self.empty_walking_result("Detecting")
+            result = self.empty_walking_result("Detecting")
+            result["activity"] = "Detecting"
+
+            return result
 
         history = history[-self.walking_window:]
 
@@ -920,22 +927,13 @@ class MovementAnalyzer:
             self.reversal_threshold
         )
 
-        # Foot-lift ranges measure vertical ankle
-        # movement relative to the hip.
-
         left_foot_lift = self.coordinate_range(left_foot_y)
         right_foot_lift = self.coordinate_range(right_foot_y)
-
-        # Alternating foot movement should involve
-        # both feet, not just one noisy landmark.
 
         individual_alternation = (
             left_vertical_reversals >= 2
             and right_vertical_reversals >= 2
         )
-
-        # Check whether the feet take turns being
-        # higher than one another.
 
         left_higher_count = sum(
             1 for left, right in zip(
@@ -944,7 +942,9 @@ class MovementAnalyzer:
             if left < right
         )
 
-        right_higher_count = len(vertical_separation) - left_higher_count
+        right_higher_count = (
+            len(vertical_separation) - left_higher_count
+        )
 
         has_both_leg_phases = (
             left_higher_count >= 3
@@ -1018,17 +1018,9 @@ class MovementAnalyzer:
             last_center_x - first_center_x
         ) / max(first_apparent_height, 0.001)
 
-        # Keep this value for diagnostics only.
-        # MediaPipe relative Z can be noisy and is
-        # not used alone to decide camera distance.
-
         depth_change = (
             last_center_z - first_center_z
         ) / max(first_body_height, 0.001)
-
-        # Apparent body height change:
-        # positive = body appears larger.
-        # negative = body appears smaller.
 
         body_scale_change = (
             last_apparent_height - first_apparent_height
@@ -1112,11 +1104,6 @@ class MovementAnalyzer:
             and has_alternating_steps
         )
 
-        # More sensitive in-place detection:
-        # alternating ankle lifting and knee movement
-        # are the main indicators. Body displacement
-        # is not required.
-
         in_place_walking = (
             enough_foot_lifting
             and has_both_leg_phases
@@ -1149,11 +1136,6 @@ class MovementAnalyzer:
                 horizontal_strength
                 >= self.location_change_threshold
             )
-
-            # Both body height and width should
-            # generally increase or decrease when
-            # the person moves toward/away from
-            # a stationary camera.
 
             approaching = (
                 body_scale_change

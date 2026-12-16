@@ -24,10 +24,14 @@ class PoseDetector:
         options = vision.PoseLandmarkerOptions(
             base_options=base_options,
             running_mode=vision.RunningMode.VIDEO,
+
+            # Detect one person
             num_poses=1,
-            min_pose_detection_confidence=0.4,
-            min_pose_presence_confidence=0.4,
-            min_tracking_confidence=0.4
+
+            # Detection confidence thresholds
+            min_pose_detection_confidence=0.3,
+            min_pose_presence_confidence=0.3,
+            min_tracking_confidence=0.3
         )
 
         self.detector = vision.PoseLandmarker.create_from_options(
@@ -43,11 +47,40 @@ class PoseDetector:
     def detect_all(self, frame):
 
         """
-        Detect both 2D and 3D pose landmarks
-        using one detection operation.
+        Detect both 2D and 3D pose landmarks.
+
+        Input:
+            frame: OpenCV BGR image
+
+        Returns:
+            {
+                "pose_landmarks": 2D landmarks,
+                "pose_world_landmarks": 3D world landmarks
+            }
         """
 
-        # Convert OpenCV BGR frame to RGB
+        if self.detector is None:
+            raise RuntimeError("PoseDetector is closed.")
+
+        if frame is None:
+            return self._empty_result()
+
+        if not isinstance(frame, (type(cv2.UMat(1, 1, cv2.CV_8UC3)),)):
+            # Continue with normal NumPy frames.
+            pass
+
+        if not hasattr(frame, "size") or frame.size == 0:
+            return self._empty_result()
+
+        if len(frame.shape) != 3 or frame.shape[2] != 3:
+            raise ValueError(
+                "Invalid frame. Expected a 3-channel BGR image."
+            )
+
+        # =====================================
+        # CONVERT BGR TO RGB
+        # =====================================
+
         rgb_frame = cv2.cvtColor(
             frame,
             cv2.COLOR_BGR2RGB
@@ -58,7 +91,10 @@ class PoseDetector:
             data=rgb_frame
         )
 
-        # Generate increasing timestamp
+        # =====================================
+        # GENERATE INCREASING TIMESTAMP
+        # =====================================
+
         timestamp_ms = time.monotonic_ns() // 1_000_000
 
         if timestamp_ms <= self.last_timestamp_ms:
@@ -66,7 +102,10 @@ class PoseDetector:
 
         self.last_timestamp_ms = timestamp_ms
 
-        # Run video-based detection
+        # =====================================
+        # RUN MEDIAPIPE DETECTION
+        # =====================================
+
         results = self.detector.detect_for_video(
             mp_image,
             timestamp_ms
@@ -78,39 +117,45 @@ class PoseDetector:
         }
 
     # =====================================
-    # 3. DETECT 2D LANDMARKS
+    # 3. EMPTY RESULT
+    # =====================================
+
+    @staticmethod
+    def _empty_result():
+
+        return {
+            "pose_landmarks": None,
+            "pose_world_landmarks": None
+        }
+
+    # =====================================
+    # 4. DETECT 2D LANDMARKS
     # =====================================
 
     def detect(self, frame):
 
-        """
-        Return image landmarks (2D).
-        """
+        detection = self.detect_all(frame)
 
-        return self.detect_all(frame)["pose_landmarks"]
+        return detection["pose_landmarks"]
 
     # =====================================
-    # 4. DETECT 3D WORLD LANDMARKS
+    # 5. DETECT 3D WORLD LANDMARKS
     # =====================================
 
     def detect_world(self, frame):
 
-        """
-        Return world landmarks (3D).
-        """
+        detection = self.detect_all(frame)
 
-        return self.detect_all(frame)["pose_world_landmarks"]
+        return detection["pose_world_landmarks"]
 
     # =====================================
-    # 5. CLOSE DETECTOR
+    # 6. CLOSE DETECTOR
     # =====================================
 
     def close(self):
 
-        """
-        Release MediaPipe resources.
-        """
+        if self.detector is not None:
 
-        if self.detector:
             self.detector.close()
+
             self.detector = None
