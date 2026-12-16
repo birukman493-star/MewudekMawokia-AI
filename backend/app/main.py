@@ -70,7 +70,7 @@ def display_text(
 
     cv2.putText(
         frame,
-        text,
+        str(text),
         position,
         cv2.FONT_HERSHEY_SIMPLEX,
         scale,
@@ -78,6 +78,8 @@ def display_text(
         thickness,
         cv2.LINE_AA
     )
+
+    return frame
 
 
 # =====================================
@@ -90,10 +92,8 @@ def draw_pose(frame, landmarks):
         return frame
 
     height, width = frame.shape[:2]
-
     visible_points = {}
 
-    # Collect available landmarks
     for index, landmark in enumerate(landmarks):
 
         visibility = getattr(
@@ -195,6 +195,7 @@ def display_fall_status(frame, fall_data):
         return frame
 
     fall_state = fall_data["fall_state"]
+    fall_type = fall_data["fall_type"]
 
     if fall_state == "Fall Detected":
 
@@ -210,15 +211,96 @@ def display_fall_status(frame, fall_data):
 
     height, width = frame.shape[:2]
 
-    x = max(20, width - 330)
+    x = max(20, width - 410)
 
+    # Fall state
     display_text(
         frame,
-        f"FALL STATUS: {fall_state}",
+        f"FALL: {fall_state}",
         (x, 35),
         color,
         0.65,
         2
+    )
+
+    # Fall type
+    display_text(
+        frame,
+        f"TYPE: {fall_type}",
+        (x, 70),
+        color,
+        0.55,
+        2
+    )
+
+    # Detection status
+    display_text(
+        frame,
+        f"STATUS: {fall_data['detection_status']}",
+        (x, 105),
+        (255, 255, 255),
+        0.43,
+        1
+    )
+
+    # Body angle
+    display_text(
+        frame,
+        f"BODY ANGLE: {fall_data['body_angle']}",
+        (x, 140),
+        (255, 255, 255),
+        0.48,
+        1
+    )
+
+    # Quick vertical drop
+    display_text(
+        frame,
+        f"QUICK DROP: {fall_data['vertical_drop']}",
+        (x, 170),
+        (255, 255, 255),
+        0.45,
+        1
+    )
+
+    # Baseline displacement
+    display_text(
+        frame,
+        f"BASELINE DROP: {fall_data['baseline_drop']}",
+        (x, 200),
+        (255, 255, 255),
+        0.45,
+        1
+    )
+
+    # Gradual displacement
+    display_text(
+        frame,
+        f"GRADUAL DROP: {fall_data['gradual_drop']}",
+        (x, 230),
+        (255, 255, 255),
+        0.45,
+        1
+    )
+
+    # Angle change
+    display_text(
+        frame,
+        f"ANGLE CHANGE: {fall_data['angle_change']}",
+        (x, 260),
+        (255, 255, 255),
+        0.45,
+        1
+    )
+
+    # Descent duration
+    display_text(
+        frame,
+        f"DESCENT TIME: {fall_data['descent_duration']}s",
+        (x, 290),
+        (255, 255, 255),
+        0.45,
+        1
     )
 
     return frame
@@ -239,41 +321,33 @@ def display_analysis(
 ):
 
     # POSTURE
-    posture = posture_data["movement"]
-
     display_text(
         frame,
-        f"Posture: {posture}",
+        f"Posture: {posture_data['movement']}",
         (20, 35),
         (0, 255, 255)
     )
 
     # ACTIVITY
-    activity = walking_data["activity"]
-
     display_text(
         frame,
-        f"Activity: {activity}",
+        f"Activity: {walking_data['activity']}",
         (20, 70),
         (0, 255, 0)
     )
 
-    # MOVEMENT DIRECTION
-    direction = walking_data["walking_direction"]
-
+    # DIRECTION
     display_text(
         frame,
-        f"Direction: {direction}",
+        f"Direction: {walking_data['walking_direction']}",
         (20, 105),
         (255, 255, 0)
     )
 
     # MOVEMENT SCORE
-    score = walking_data["movement_score"]
-
     display_text(
         frame,
-        f"Movement Score: {score}",
+        f"Movement Score: {walking_data['movement_score']}",
         (20, 140),
         (255, 255, 255)
     )
@@ -359,7 +433,29 @@ def display_analysis(
 
 
 # =====================================
-# 8. CHECK CAMERA
+# 8. TERMINAL FALL DIAGNOSTICS
+# =====================================
+
+def print_fall_diagnostics(fall_data):
+
+    if fall_data is None:
+        return
+
+    print(
+        f"Fall: {fall_data['fall_state']} | "
+        f"Type: {fall_data['fall_type']} | "
+        f"Status: {fall_data['detection_status']} | "
+        f"Angle: {fall_data['body_angle']} | "
+        f"Quick Drop: {fall_data['vertical_drop']} | "
+        f"Baseline Drop: {fall_data['baseline_drop']} | "
+        f"Gradual Drop: {fall_data['gradual_drop']} | "
+        f"Angle Change: {fall_data['angle_change']} | "
+        f"Descent: {fall_data['descent_duration']}s"
+    )
+
+
+# =====================================
+# 9. CHECK CAMERA
 # =====================================
 
 if not camera.is_available():
@@ -375,7 +471,8 @@ else:
     print("Posture: Standing / Sitting / Other")
     print("Activity: Stationary / Walking / Walking in Place")
     print("Direction: Forward / Backward / Left / Right / In Place")
-    print("Fall Detection: Normal / Possible Fall / Fall Detected")
+    print("Fall: Normal / Possible Fall / Fall Detected")
+    print("Fall types: Quick Fall / Slow Fall / Collapse")
     print("Press Q to exit.")
     print("------------------------------------------")
 
@@ -395,7 +492,7 @@ else:
             frame_count += 1
 
             # =====================================
-            # 9. DETECT BODY LANDMARKS
+            # 10. DETECT BODY LANDMARKS
             # =====================================
 
             detection = detector.detect_all(frame)
@@ -409,18 +506,20 @@ else:
             fall_data = None
 
             # =====================================
-            # 10. CHECK HUMAN DETECTION
+            # 11. CHECK IMAGE LANDMARKS
             # =====================================
 
-            if landmarks_list and world_landmarks_list:
+            if landmarks_list:
 
                 person = landmarks_list[0]
-                person_3d = world_landmarks_list[0]
 
-                # =====================================
-                # 11. DRAW SKELETON
-                # =====================================
+                person_3d = (
+                    world_landmarks_list[0]
+                    if world_landmarks_list
+                    else None
+                )
 
+                # DRAW SKELETON
                 frame = draw_pose(
                     frame,
                     person
@@ -429,98 +528,69 @@ else:
                 # =====================================
                 # 12. FALL DETECTION
                 # =====================================
-                # Uses 2D image landmarks.
-                # Independent of knee and ankle visibility.
+                # Independent of full-body visibility
+                # and 3D landmark availability.
 
                 fall_data = analyzer.analyze_fall(
                     person
                 )
 
                 # =====================================
-                # 13. VALIDATE MOVEMENT LANDMARKS
+                # 13. MOVEMENT ANALYSIS
                 # =====================================
 
                 if (
-                    valid_pose(person)
+                    person_3d is not None
+                    and valid_pose(person)
                     and valid_pose(person_3d)
                 ):
 
-                    # =====================================
-                    # 14. POSTURE ANALYSIS
-                    # =====================================
-
+                    # POSTURE
                     posture_data = analyzer.detect_standing(
                         person_3d
                     )
 
-                    # =====================================
-                    # 15. 2D KNEE ANALYSIS
-                    # =====================================
-
+                    # 2D KNEE
                     knee_data = analyzer.analyze_knee(
                         person
                     )
 
-                    # =====================================
-                    # 16. 2D HIP ANALYSIS
-                    # =====================================
-
+                    # 2D HIP
                     hip_data = analyzer.analyze_hip(
                         person
                     )
 
-                    # =====================================
-                    # 17. 3D KNEE ANALYSIS
-                    # =====================================
-
+                    # 3D KNEE
                     knee_3d_data = analyzer.analyze_knee_3d(
                         person_3d
                     )
 
-                    # =====================================
-                    # 18. 3D HIP ANALYSIS
-                    # =====================================
-
+                    # 3D HIP
                     hip_3d_data = analyzer.analyze_hip_3d(
                         person_3d
                     )
 
-                    # =====================================
-                    # 19. TRUNK ANALYSIS
-                    # =====================================
-
+                    # TRUNK
                     trunk_data = analyzer.analyze_trunk_inclination(
                         person_3d
                     )
 
-                    # =====================================
-                    # 20. TRUNK DIRECTION
-                    # =====================================
-
+                    # TRUNK DIRECTION
                     trunk_direction = analyzer.analyze_trunk_direction(
                         person_3d
                     )
 
-                    # =====================================
-                    # 21. BODY ROTATION
-                    # =====================================
-
+                    # BODY ROTATION
                     rotation_data = analyzer.analyze_body_rotation(
                         person_3d
                     )
 
-                    # =====================================
-                    # 22. WALKING ANALYSIS
-                    # =====================================
-
+                    # WALKING
                     walking_data = analyzer.analyze_walking(
                         person
                     )
 
-                    # =====================================
-                    # 23. DISPLAY MOVEMENT ANALYSIS
-                    # =====================================
-
+                    # DISPLAY MOVEMENT
                     frame = display_analysis(
                         frame,
                         posture_data,
@@ -531,30 +601,34 @@ else:
                         rotation_data
                     )
 
-                    # =====================================
-                    # 24. TERMINAL OUTPUT
-                    # =====================================
-
+                    # TERMINAL OUTPUT
                     if frame_count % 15 == 0:
 
                         print(
                             f"Posture: {posture_data['movement']} | "
                             f"Activity: {walking_data['activity']} | "
                             f"Direction: {walking_data['walking_direction']} | "
-                            f"Score: {walking_data['movement_score']} | "
-                            f"Fall: {fall_data['fall_state']}"
+                            f"Score: {walking_data['movement_score']}"
                         )
 
                 else:
 
                     display_text(
                         frame,
-                        "Body landmarks not sufficiently visible",
+                        "Movement landmarks not sufficiently visible",
                         (20, 70),
                         (0, 165, 255)
                     )
 
+                # FALL TERMINAL OUTPUT
+                if frame_count % 15 == 0:
+                    print_fall_diagnostics(fall_data)
+
             else:
+
+                # =====================================
+                # 14. NO PERSON DETECTED
+                # =====================================
 
                 display_text(
                     frame,
@@ -563,8 +637,16 @@ else:
                     (0, 0, 255)
                 )
 
+                # IMPORTANT:
+                # Continue calling the analyzer so it can
+                # handle missing landmarks and stale candidates.
+                fall_data = analyzer.analyze_fall(None)
+
+                if frame_count % 15 == 0:
+                    print_fall_diagnostics(fall_data)
+
             # =====================================
-            # 25. DISPLAY FALL STATUS
+            # 15. DISPLAY FALL STATUS
             # =====================================
 
             frame = display_fall_status(
@@ -573,7 +655,7 @@ else:
             )
 
             # =====================================
-            # 26. DISPLAY CAMERA
+            # 16. DISPLAY CAMERA
             # =====================================
 
             cv2.imshow(
@@ -589,10 +671,6 @@ else:
         print("\nSafeStep AI stopped.")
 
     finally:
-
-        # =====================================
-        # 27. RELEASE RESOURCES
-        # =====================================
 
         camera.release()
         detector.close()

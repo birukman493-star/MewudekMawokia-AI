@@ -8,116 +8,107 @@ class MovementAnalyzer:
 
     def __init__(self):
 
-        # =====================================
         # 1. POSTURE HISTORY
-        # =====================================
-
         self.angle_history = deque(maxlen=5)
-
         self.current_movement = "Other"
-
         self.candidate_state = None
         self.candidate_since = None
-
         self.posture_debounce = 0.45
 
-        # =====================================
         # 2. WALKING HISTORY
-        # =====================================
-
         self.walking_history = deque(maxlen=45)
-
         self.current_walking_direction = "Stationary"
-
         self.walking_warmup = 12
         self.walking_window = 30
 
-        # =====================================
         # 3. WALKING THRESHOLDS
-        # =====================================
-
         self.minimum_leg_movement = 0.10
         self.minimum_knee_change = 7.0
         self.minimum_alternations = 2
-
         self.direction_threshold = 0.08
         self.minimum_leg_separation = 0.08
-
         self.minimum_walking_knee_change = 7.0
-
         self.minimum_in_place_movement = 0.10
         self.minimum_side_movement = 0.09
-
         self.minimum_vertical_alternation = 0.025
         self.minimum_individual_leg_movement = 0.035
-
-        # Forward/backward scale thresholds.
         self.forward_scale_threshold = 0.045
         self.backward_scale_threshold = -0.045
-
         self.forward_depth_threshold = -0.055
         self.backward_depth_threshold = 0.055
-
         self.horizontal_direction_threshold = 0.055
 
-        # =====================================
         # 4. LANDMARK SETTINGS
-        # =====================================
-
         self.visibility_threshold = 0.25
 
-        # =====================================
         # 5. MOVEMENT FILTER SETTINGS
-        # =====================================
-
         self.reversal_threshold = 0.012
-
         self.minimum_body_height = 0.03
-
         self.direction_confidence_margin = 1.15
-
         self.location_change_threshold = 0.12
-
         self.in_place_knee_threshold = 9.0
-
-        # In-place walking thresholds.
         self.minimum_foot_lift = 0.025
         self.minimum_foot_alternation = 2
         self.minimum_in_place_knee_change = 6.0
-
-        # Camera-distance movement thresholds.
         self.minimum_apparent_height_change = 0.045
         self.minimum_shoulder_width_change = 0.025
-
-        # Activity state.
         self.current_activity = "Stationary"
 
-        # =====================================
-        # 6. FALL DETECTION SETTINGS
-        # =====================================
+        # 6. FALL DETECTION
 
-        self.fall_history = deque(maxlen=60)
+        # Time-based history; not dependent on camera FPS.
+        self.fall_history = deque(maxlen=600)
+
+        # Smooth measurements over recent frames.
+        self.fall_angle_smoothing = deque(maxlen=5)
+        self.fall_hip_smoothing = deque(maxlen=5)
 
         self.fall_state = "Normal"
         self.fall_alert = False
+        self.fall_type = "None"
 
-        self.fall_drop_threshold = 0.12
+        # Body angle
         self.fall_angle_threshold = 55.0
+        self.fall_reset_angle = 35.0
 
-        self.fall_confirmation_time = 1.2
+        # Quick fall
         self.fall_detection_window = 0.8
+        self.fall_drop_threshold = 0.10
 
+        # Slow fall
+        self.slow_fall_window = 3.0
+        self.slow_fall_drop_threshold = 0.12
+        self.slow_fall_min_duration = 1.2
+
+        # Collapse
+        self.collapse_window = 0.8
+        self.collapse_angle_change = 35.0
+        self.collapse_drop_threshold = 0.025
+
+        # Confirmation
+        self.fall_confirmation_time = 0.8
+        self.fall_candidate_timeout = 3.0
+
+        # Candidate tracking
         self.fall_candidate_since = None
+        self.fall_candidate_type = None
         self.fall_detected_since = None
 
-        self.previous_fall_state = "Normal"
+        # Upright reference calibration
+        self.upright_hip_history = deque(maxlen=90)
+        self.upright_hip_y = None
+        self.upright_angle = None
 
-        # Additional fall-detection settings.
-        self.fall_recent_drop_time = None
+        # Descent tracking
+        self.descent_started_at = None
+        self.descent_start_hip_y = None
 
-        self.fall_candidate_timeout = 2.5
+        # Invalid landmark handling
+        self.last_valid_fall_time = None
+        self.invalid_landmark_timeout = 2.0
 
-        self.fall_reset_angle = 35.0
+        # Prevents repeated fall measurements from old history.
+        self.fall_history_duration = 5.0
 
     # =====================================
     # 7. LANDMARK VALIDATION
@@ -141,7 +132,6 @@ class MovementAnalyzer:
             return False
 
         if required is not None:
-
             return all(
                 self.is_visible(landmarks[index])
                 for index in required
@@ -155,7 +145,6 @@ class MovementAnalyzer:
         ]
 
         for group in groups:
-
             if not any(
                 self.is_visible(landmarks[index])
                 for index in group
@@ -171,7 +160,6 @@ class MovementAnalyzer:
     def calculate_angle(self, point_a, point_b, point_c):
 
         try:
-
             vector_1 = (
                 point_a.x - point_b.x,
                 point_a.y - point_b.y
@@ -198,12 +186,9 @@ class MovementAnalyzer:
             cosine = dot_product / denominator
             cosine = max(-1.0, min(1.0, cosine))
 
-            return round(
-                math.degrees(math.acos(cosine)), 2
-            )
+            return round(math.degrees(math.acos(cosine)), 2)
 
         except (AttributeError, TypeError, ValueError):
-
             return 0.0
 
     # =====================================
@@ -213,7 +198,6 @@ class MovementAnalyzer:
     def calculate_angle_3d(self, point_a, point_b, point_c):
 
         try:
-
             vector_1 = (
                 point_a.x - point_b.x,
                 point_a.y - point_b.y,
@@ -246,12 +230,9 @@ class MovementAnalyzer:
             cosine = dot_product / denominator
             cosine = max(-1.0, min(1.0, cosine))
 
-            return round(
-                math.degrees(math.acos(cosine)), 2
-            )
+            return round(math.degrees(math.acos(cosine)), 2)
 
         except (AttributeError, TypeError, ValueError):
-
             return 0.0
 
     # =====================================
@@ -264,7 +245,6 @@ class MovementAnalyzer:
             "left_knee_angle": self.calculate_angle(
                 landmarks[23], landmarks[25], landmarks[27]
             ),
-
             "right_knee_angle": self.calculate_angle(
                 landmarks[24], landmarks[26], landmarks[28]
             )
@@ -280,7 +260,6 @@ class MovementAnalyzer:
             "left_knee_angle_3d": self.calculate_angle_3d(
                 landmarks[23], landmarks[25], landmarks[27]
             ),
-
             "right_knee_angle_3d": self.calculate_angle_3d(
                 landmarks[24], landmarks[26], landmarks[28]
             )
@@ -296,7 +275,6 @@ class MovementAnalyzer:
             "left_hip_angle": self.calculate_angle(
                 landmarks[11], landmarks[23], landmarks[25]
             ),
-
             "right_hip_angle": self.calculate_angle(
                 landmarks[12], landmarks[24], landmarks[26]
             )
@@ -312,7 +290,6 @@ class MovementAnalyzer:
             "left_hip_angle_3d": self.calculate_angle_3d(
                 landmarks[11], landmarks[23], landmarks[25]
             ),
-
             "right_hip_angle_3d": self.calculate_angle_3d(
                 landmarks[12], landmarks[24], landmarks[26]
             )
@@ -325,7 +302,6 @@ class MovementAnalyzer:
     def analyze_trunk_inclination(self, landmarks):
 
         try:
-
             shoulder_x = (
                 landmarks[11].x + landmarks[12].x
             ) / 2
@@ -378,7 +354,6 @@ class MovementAnalyzer:
             }
 
         except (AttributeError, TypeError, ValueError):
-
             return {
                 "trunk_inclination_3d": 0.0,
                 "forward_backward_angle": 0.0,
@@ -400,19 +375,15 @@ class MovementAnalyzer:
 
         if forward_angle > threshold:
             forward_direction = "Forward"
-
         elif forward_angle < -threshold:
             forward_direction = "Backward"
-
         else:
             forward_direction = "Neutral"
 
         if side_angle > threshold:
             side_direction = "Right"
-
         elif side_angle < -threshold:
             side_direction = "Left"
-
         else:
             side_direction = "Neutral"
 
@@ -430,7 +401,6 @@ class MovementAnalyzer:
     def analyze_body_rotation(self, landmarks):
 
         try:
-
             shoulder_dx = (
                 landmarks[12].x - landmarks[11].x
             )
@@ -460,15 +430,12 @@ class MovementAnalyzer:
             ) % 360 - 180
 
             return {
-                "shoulder_rotation": round(
-                    shoulder_rotation, 2
-                ),
+                "shoulder_rotation": round(shoulder_rotation, 2),
                 "hip_rotation": round(hip_rotation, 2),
                 "rotation_difference": round(difference, 2)
             }
 
         except (AttributeError, TypeError, ValueError):
-
             return {
                 "shoulder_rotation": 0.0,
                 "hip_rotation": 0.0,
@@ -485,7 +452,6 @@ class MovementAnalyzer:
             landmarks,
             required=[11, 12, 23, 24, 25, 26, 27, 28]
         ):
-
             return {
                 "movement": self.current_movement,
                 "is_standing": self.current_movement == "Standing",
@@ -519,15 +485,12 @@ class MovementAnalyzer:
         average_knee = (left_knee + right_knee) / 2
 
         if self.current_movement == "Standing":
-
             standing = (
                 average_hip >= 130
                 and average_knee >= 125
                 and trunk <= 45
             )
-
         else:
-
             standing = (
                 average_hip >= 140
                 and average_knee >= 135
@@ -542,22 +505,16 @@ class MovementAnalyzer:
 
         if standing:
             detected_movement = "Standing"
-
         elif sitting:
             detected_movement = "Sitting"
-
         else:
             detected_movement = "Other"
 
         if detected_movement == self.current_movement:
-
             self.candidate_state = None
             self.candidate_since = None
-
         else:
-
             if self.candidate_state != detected_movement:
-
                 self.candidate_state = detected_movement
                 self.candidate_since = time.monotonic()
 
@@ -566,9 +523,7 @@ class MovementAnalyzer:
                 and time.monotonic() - self.candidate_since
                 >= self.posture_debounce
             ):
-
                 self.current_movement = detected_movement
-
                 self.candidate_state = None
                 self.candidate_since = None
 
@@ -624,9 +579,7 @@ class MovementAnalyzer:
     def reset_walking_history(self):
 
         self.walking_history.clear()
-
         self.current_walking_direction = "Stationary"
-
         self.current_activity = "Stationary"
 
     # =====================================
@@ -654,15 +607,12 @@ class MovementAnalyzer:
         directions = []
 
         for i in range(1, len(values)):
-
             difference = values[i] - values[i - 1]
 
             if difference >= threshold:
                 directions.append(1)
-
             elif difference <= -threshold:
                 directions.append(-1)
-
             else:
                 directions.append(0)
 
@@ -670,7 +620,6 @@ class MovementAnalyzer:
         previous_direction = 0
 
         for direction in directions:
-
             if direction == 0:
                 continue
 
@@ -691,62 +640,27 @@ class MovementAnalyzer:
     def analyze_walking(self, landmarks):
 
         if self.current_movement == "Sitting":
-
             self.reset_walking_history()
-
             return self.empty_walking_result()
 
         required = [11, 12, 23, 24, 25, 26, 27, 28]
 
-        if not self.valid_landmarks(
-            landmarks,
-            required=required
-        ):
-
+        if not self.valid_landmarks(landmarks, required=required):
             result = self.empty_walking_result("Detecting")
             result["activity"] = "Detecting"
-
             return result
 
-        # =====================================
-        # 22.1 BODY CENTER
-        # =====================================
+        hip_x = (landmarks[23].x + landmarks[24].x) / 2
+        hip_y = (landmarks[23].y + landmarks[24].y) / 2
+        hip_z = (landmarks[23].z + landmarks[24].z) / 2
 
-        hip_x = (
-            landmarks[23].x + landmarks[24].x
-        ) / 2
+        body_indices = [11, 12, 23, 24, 25, 26, 27, 28]
 
-        hip_y = (
-            landmarks[23].y + landmarks[24].y
-        ) / 2
+        body_y_values = [landmarks[i].y for i in body_indices]
+        body_x_values = [landmarks[i].x for i in body_indices]
 
-        hip_z = (
-            landmarks[23].z + landmarks[24].z
-        ) / 2
-
-        # =====================================
-        # 22.2 APPARENT BODY SIZE
-        # =====================================
-
-        body_indices = [
-            11, 12, 23, 24, 25, 26, 27, 28
-        ]
-
-        body_y_values = [
-            landmarks[i].y for i in body_indices
-        ]
-
-        body_x_values = [
-            landmarks[i].x for i in body_indices
-        ]
-
-        apparent_height = (
-            max(body_y_values) - min(body_y_values)
-        )
-
-        apparent_width = (
-            max(body_x_values) - min(body_x_values)
-        )
+        apparent_height = max(body_y_values) - min(body_y_values)
+        apparent_width = max(body_x_values) - min(body_x_values)
 
         shoulder_width = abs(
             landmarks[12].x - landmarks[11].x
@@ -762,15 +676,9 @@ class MovementAnalyzer:
             torso_height < self.minimum_body_height
             or apparent_height < 0.08
         ):
-
             result = self.empty_walking_result("Detecting")
             result["activity"] = "Detecting"
-
             return result
-
-        # =====================================
-        # 22.3 NORMALIZED ANKLE POSITIONS
-        # =====================================
 
         left_ankle = (
             (landmarks[27].x - hip_x) / apparent_height,
@@ -784,10 +692,6 @@ class MovementAnalyzer:
             (landmarks[28].z - hip_z) / apparent_height
         )
 
-        # =====================================
-        # 22.4 KNEE ANGLES
-        # =====================================
-
         left_knee = self.calculate_angle(
             landmarks[23], landmarks[25], landmarks[27]
         )
@@ -796,43 +700,28 @@ class MovementAnalyzer:
             landmarks[24], landmarks[26], landmarks[28]
         )
 
-        # =====================================
-        # 22.5 STORE FRAME HISTORY
-        # =====================================
-
         self.walking_history.append({
-
             "center_x": hip_x,
             "center_y": hip_y,
             "center_z": hip_z,
-
             "body_height": torso_height,
             "apparent_height": apparent_height,
             "apparent_width": apparent_width,
             "shoulder_width": shoulder_width,
-
             "left": left_ankle,
             "right": right_ankle,
-
             "left_knee": left_knee,
             "right_knee": right_knee
-
         })
 
         history = list(self.walking_history)
 
         if len(history) < self.walking_warmup:
-
             result = self.empty_walking_result("Detecting")
             result["activity"] = "Detecting"
-
             return result
 
         history = history[-self.walking_window:]
-
-        # =====================================
-        # 22.6 INDIVIDUAL LEG MOVEMENT
-        # =====================================
 
         left_points = [item["left"] for item in history]
         right_points = [item["right"] for item in history]
@@ -871,10 +760,6 @@ class MovementAnalyzer:
             left_movement, right_movement
         )
 
-        # =====================================
-        # 22.7 KNEE MOVEMENT
-        # =====================================
-
         left_knee_change = self.coordinate_range([
             item["left_knee"] for item in history
         ])
@@ -887,15 +772,10 @@ class MovementAnalyzer:
             left_knee_change, right_knee_change
         )
 
-        # =====================================
-        # 22.8 LEG ALTERNATION
-        # =====================================
-
         alternating_steps = 0
         separation_change = 0.0
 
         for axis in (0, 1, 2):
-
             separation = [
                 item["left"][axis] - item["right"][axis]
                 for item in history
@@ -916,23 +796,12 @@ class MovementAnalyzer:
                 separation_change, current_range
             )
 
-        # =====================================
-        # 22.9 VERTICAL FOOT MOVEMENT
-        # =====================================
-
-        left_foot_y = [
-            item["left"][1] for item in history
-        ]
-
-        right_foot_y = [
-            item["right"][1] for item in history
-        ]
+        left_foot_y = [item["left"][1] for item in history]
+        right_foot_y = [item["right"][1] for item in history]
 
         vertical_separation = [
             left - right
-            for left, right in zip(
-                left_foot_y, right_foot_y
-            )
+            for left, right in zip(left_foot_y, right_foot_y)
         ]
 
         vertical_separation_change = self.coordinate_range(
@@ -963,9 +832,7 @@ class MovementAnalyzer:
         )
 
         left_higher_count = sum(
-            1 for left, right in zip(
-                left_foot_y, right_foot_y
-            )
+            1 for left, right in zip(left_foot_y, right_foot_y)
             if left < right
         )
 
@@ -978,44 +845,22 @@ class MovementAnalyzer:
             and right_higher_count >= 3
         )
 
-        # =====================================
-        # 22.10 BODY DISPLACEMENT AND SCALE
-        # =====================================
-
         endpoint_count = min(6, len(history))
 
         first_frames = history[:endpoint_count]
         last_frames = history[-endpoint_count:]
 
         def average_value(frames, key):
+            return sum(item[key] for item in frames) / len(frames)
 
-            return sum(
-                item[key] for item in frames
-            ) / len(frames)
+        first_center_x = average_value(first_frames, "center_x")
+        last_center_x = average_value(last_frames, "center_x")
 
-        first_center_x = average_value(
-            first_frames, "center_x"
-        )
+        first_center_z = average_value(first_frames, "center_z")
+        last_center_z = average_value(last_frames, "center_z")
 
-        last_center_x = average_value(
-            last_frames, "center_x"
-        )
-
-        first_center_z = average_value(
-            first_frames, "center_z"
-        )
-
-        last_center_z = average_value(
-            last_frames, "center_z"
-        )
-
-        first_body_height = average_value(
-            first_frames, "body_height"
-        )
-
-        last_body_height = average_value(
-            last_frames, "body_height"
-        )
+        first_body_height = average_value(first_frames, "body_height")
+        last_body_height = average_value(last_frames, "body_height")
 
         first_apparent_height = average_value(
             first_frames, "apparent_height"
@@ -1060,10 +905,6 @@ class MovementAnalyzer:
         apparent_width_change = (
             last_apparent_width - first_apparent_width
         ) / max(first_apparent_width, 0.001)
-
-        # =====================================
-        # 22.11 WALKING INDICATORS
-        # =====================================
 
         enough_leg_movement = (
             maximum_leg_movement >= self.minimum_leg_movement
@@ -1110,10 +951,6 @@ class MovementAnalyzer:
             )
         )
 
-        # =====================================
-        # 22.12 WALKING CLASSIFICATION
-        # =====================================
-
         normal_walking = (
             enough_leg_movement
             and enough_knee_movement
@@ -1149,18 +986,12 @@ class MovementAnalyzer:
             or in_place_walking
         )
 
-        # =====================================
-        # 22.13 MOVEMENT DIRECTION
-        # =====================================
-
         direction = "Stationary"
 
         if is_walking:
 
-            horizontal_strength = abs(horizontal_change)
-
             horizontal_movement = (
-                horizontal_strength
+                abs(horizontal_change)
                 >= self.location_change_threshold
             )
 
@@ -1187,55 +1018,25 @@ class MovementAnalyzer:
             )
 
             if horizontal_movement:
-
                 direction = (
-                    "Right"
-                    if horizontal_change > 0
-                    else "Left"
+                    "Right" if horizontal_change > 0 else "Left"
                 )
-
             elif approaching:
-
                 direction = "Forward"
-
             elif moving_away:
-
                 direction = "Backward"
-
-            elif in_place_walking:
-
+            elif in_place_walking or has_alternating_steps:
                 direction = "In Place"
-
-            elif has_alternating_steps:
-
-                direction = "In Place"
-
-            else:
-
-                direction = "Stationary"
-
-        # =====================================
-        # 22.14 INDEPENDENT ACTIVITY
-        # =====================================
 
         if not is_walking:
-
             activity = "Stationary"
-
         elif direction == "In Place":
-
             activity = "Walking in Place"
-
         else:
-
             activity = "Walking"
 
         self.current_walking_direction = direction
         self.current_activity = activity
-
-        # =====================================
-        # 22.15 MOVEMENT SCORE
-        # =====================================
 
         movement_score = (
             average_leg_movement * 250
@@ -1248,58 +1049,90 @@ class MovementAnalyzer:
         if not is_walking:
             movement_score = 0.0
 
-        # =====================================
-        # 22.16 RETURN RESULTS
-        # =====================================
-
         return {
-
             "is_walking": is_walking,
-
             "activity": activity,
-
             "walking_direction": direction,
-
             "movement_score": round(movement_score, 2),
-
             "alternating_steps": alternating_steps,
-
             "left_leg_movement": round(left_movement, 4),
-
             "right_leg_movement": round(right_movement, 4),
-
             "left_knee_change": round(left_knee_change, 2),
-
             "right_knee_change": round(right_knee_change, 2),
-
             "horizontal_change": round(horizontal_change, 4),
-
             "body_scale_change": round(body_scale_change, 4),
-
             "shoulder_width_change": round(
                 shoulder_width_change, 4
             ),
-
             "depth_change": round(depth_change, 4),
-
             "separation_change": round(separation_change, 4),
-
             "vertical_alternations": vertical_alternations,
-
             "left_vertical_reversals": left_vertical_reversals,
-
             "right_vertical_reversals": right_vertical_reversals,
-
             "left_foot_lift": round(left_foot_lift, 4),
-
             "right_foot_lift": round(right_foot_lift, 4),
-
             "individual_alternation": individual_alternation
-
         }
 
     # =====================================
-    # 23. FALL DETECTION
+    # 23. FALL DETECTION HELPERS
+    # =====================================
+
+    @staticmethod
+    def median_value(values):
+
+        if not values:
+            return 0.0
+
+        ordered = sorted(values)
+        middle = len(ordered) // 2
+
+        if len(ordered) % 2:
+            return ordered[middle]
+
+        return (
+            ordered[middle - 1] + ordered[middle]
+        ) / 2
+
+    def get_fall_previous_frame(self, now, window):
+
+        candidates = [
+            item for item in self.fall_history
+            if item["time"] <= now - window
+        ]
+
+        if not candidates:
+            return None
+
+        # Use the frame closest to the requested time window.
+        return candidates[-1]
+
+    def reset_fall_candidate(self):
+
+        self.fall_candidate_since = None
+        self.fall_candidate_type = None
+
+        if self.fall_state == "Possible Fall":
+            self.fall_state = "Normal"
+
+    def reset_fall_tracking(self, clear_baseline=False):
+
+        self.fall_history.clear()
+        self.fall_angle_smoothing.clear()
+        self.fall_hip_smoothing.clear()
+
+        self.reset_fall_candidate()
+
+        self.descent_started_at = None
+        self.descent_start_hip_y = None
+
+        if clear_baseline:
+            self.upright_hip_history.clear()
+            self.upright_hip_y = None
+            self.upright_angle = None
+
+    # =====================================
+    # 24. FALL DETECTION
     # =====================================
 
     def analyze_fall(self, landmarks):
@@ -1307,28 +1140,62 @@ class MovementAnalyzer:
         now = time.monotonic()
 
         result = {
-            "fall_detected": False,
+            "fall_detected": self.fall_state == "Fall Detected",
             "fall_state": self.fall_state,
+            "fall_type": self.fall_type,
             "body_angle": 0.0,
             "vertical_drop": 0.0,
-            "fall_alert": self.fall_alert
+            "fall_alert": self.fall_alert,
+            "baseline_drop": 0.0,
+            "gradual_drop": 0.0,
+            "angle_change": 0.0,
+            "descent_duration": 0.0,
+            "detection_status": "Waiting for valid landmarks"
         }
 
-        # =====================================
-        # 23.1 VALIDATE REQUIRED LANDMARKS
-        # =====================================
-
         required = [11, 12, 23, 24]
+
+        # ---------------------------------
+        # 1. VALIDATE LANDMARKS
+        # ---------------------------------
 
         if not self.valid_landmarks(
             landmarks,
             required=required
         ):
+
+            if self.last_valid_fall_time is not None:
+
+                invalid_duration = (
+                    now - self.last_valid_fall_time
+                )
+
+                # Clear an unconfirmed candidate after
+                # prolonged loss of the person's landmarks.
+                if (
+                    invalid_duration
+                    >= self.invalid_landmark_timeout
+                    and self.fall_state != "Fall Detected"
+                ):
+                    self.reset_fall_tracking(
+                        clear_baseline=True
+                    )
+
+            result.update({
+                "fall_detected": self.fall_state == "Fall Detected",
+                "fall_state": self.fall_state,
+                "fall_type": self.fall_type,
+                "fall_alert": self.fall_alert,
+                "detection_status": "Landmarks unavailable"
+            })
+
             return result
 
-        # =====================================
-        # 23.2 CALCULATE BODY CENTER
-        # =====================================
+        self.last_valid_fall_time = now
+
+        # ---------------------------------
+        # 2. CALCULATE BODY CENTER
+        # ---------------------------------
 
         shoulder_x = (
             landmarks[11].x + landmarks[12].x
@@ -1346,163 +1213,377 @@ class MovementAnalyzer:
             landmarks[23].y + landmarks[24].y
         ) / 2
 
-        # =====================================
-        # 23.3 CALCULATE BODY ANGLE
-        # =====================================
+        # ---------------------------------
+        # 3. CALCULATE BODY ANGLE
+        # ---------------------------------
 
         dx = shoulder_x - hip_x
         dy = shoulder_y - hip_y
 
-        body_angle = math.degrees(
+        raw_body_angle = math.degrees(
             math.atan2(
                 abs(dx),
                 abs(dy) + 1e-8
             )
         )
 
-        # =====================================
-        # 23.4 STORE MOVEMENT HISTORY
-        # =====================================
+        # ---------------------------------
+        # 4. SMOOTH MEASUREMENTS
+        # ---------------------------------
 
-        self.fall_history.append({
-            "time": now,
-            "hip_y": hip_y,
-            "body_angle": body_angle
-        })
+        self.fall_angle_smoothing.append(raw_body_angle)
+        self.fall_hip_smoothing.append(hip_y)
 
-        # =====================================
-        # 23.5 MEASURE VERTICAL DROP
-        # =====================================
+        body_angle = sum(
+            self.fall_angle_smoothing
+        ) / len(self.fall_angle_smoothing)
 
-        previous_frames = [
-            item for item in self.fall_history
-            if now - item["time"]
-            >= self.fall_detection_window
-        ]
-
-        vertical_drop = 0.0
-
-        if previous_frames:
-
-            previous = previous_frames[-1]
-
-            vertical_drop = (
-                hip_y - previous["hip_y"]
-            )
-
-        # =====================================
-        # 23.6 DETECT SUDDEN DOWNWARD MOVEMENT
-        # =====================================
-
-        sudden_drop = (
-            vertical_drop >= self.fall_drop_threshold
-        )
+        smoothed_hip_y = sum(
+            self.fall_hip_smoothing
+        ) / len(self.fall_hip_smoothing)
 
         horizontal_body = (
             body_angle >= self.fall_angle_threshold
         )
 
-        if sudden_drop:
+        # ---------------------------------
+        # 5. STORE TIME-BASED HISTORY
+        # ---------------------------------
 
-            self.fall_recent_drop_time = now
+        self.fall_history.append({
+            "time": now,
+            "hip_y": smoothed_hip_y,
+            "body_angle": body_angle
+        })
 
-            self.fall_state = "Possible Fall"
+        # Remove old history by timestamp.
+        while (
+            self.fall_history
+            and now - self.fall_history[0]["time"]
+            > self.fall_history_duration
+        ):
+            self.fall_history.popleft()
 
-        # =====================================
-        # 23.7 CHECK RECENT DOWNWARD MOVEMENT
-        # =====================================
+        # ---------------------------------
+        # 6. CALIBRATE UPRIGHT BASELINE
+        # ---------------------------------
 
-        recent_drop = (
-            self.fall_recent_drop_time is not None
-            and now - self.fall_recent_drop_time
-            <= self.fall_candidate_timeout
+        if (
+            body_angle < 25.0
+            and self.fall_state == "Normal"
+            and self.fall_candidate_since is None
+        ):
+
+            self.upright_hip_history.append(
+                smoothed_hip_y
+            )
+
+            # Median is less affected by occasional
+            # inaccurate hip landmark positions.
+            if len(self.upright_hip_history) >= 5:
+
+                self.upright_hip_y = self.median_value(
+                    list(self.upright_hip_history)
+                )
+
+                self.upright_angle = body_angle
+
+        baseline_drop = 0.0
+
+        if self.upright_hip_y is not None:
+            baseline_drop = (
+                smoothed_hip_y - self.upright_hip_y
+            )
+
+        # ---------------------------------
+        # 7. TRACK DESCENT
+        # ---------------------------------
+
+        descending = (
+            baseline_drop >= 0.035
+            or body_angle >= 30.0
         )
 
-        # =====================================
-        # 23.8 CONFIRM HORIZONTAL BODY POSITION
-        # =====================================
+        if descending:
 
-        if recent_drop and horizontal_body:
+            if self.descent_started_at is None:
+                self.descent_started_at = now
+                self.descent_start_hip_y = smoothed_hip_y
+
+        elif body_angle < 25.0:
+
+            self.descent_started_at = None
+            self.descent_start_hip_y = None
+
+        descent_duration = 0.0
+
+        if self.descent_started_at is not None:
+            descent_duration = (
+                now - self.descent_started_at
+            )
+
+        descent_drop = 0.0
+
+        if self.descent_start_hip_y is not None:
+            descent_drop = (
+                smoothed_hip_y - self.descent_start_hip_y
+            )
+
+        # ---------------------------------
+        # 8. QUICK FALL DETECTION
+        # ---------------------------------
+
+        quick_previous = self.get_fall_previous_frame(
+            now,
+            self.fall_detection_window
+        )
+
+        vertical_drop = 0.0
+
+        if quick_previous is not None:
+            vertical_drop = (
+                smoothed_hip_y - quick_previous["hip_y"]
+            )
+
+        quick_fall = (
+            quick_previous is not None
+            and vertical_drop >= self.fall_drop_threshold
+            and horizontal_body
+            and baseline_drop >= 0.04
+        )
+
+        # ---------------------------------
+        # 9. SLOW FALL DETECTION
+        # ---------------------------------
+
+        slow_previous = self.get_fall_previous_frame(
+            now,
+            self.slow_fall_window
+        )
+
+        gradual_drop = 0.0
+
+        if slow_previous is not None:
+            gradual_drop = (
+                smoothed_hip_y - slow_previous["hip_y"]
+            )
+
+        slow_fall = (
+            slow_previous is not None
+            and horizontal_body
+            and gradual_drop >= self.slow_fall_drop_threshold
+            and baseline_drop >= self.slow_fall_drop_threshold
+            and descent_duration >= self.slow_fall_min_duration
+            and not quick_fall
+        )
+
+        # ---------------------------------
+        # 10. COLLAPSE DETECTION
+        # ---------------------------------
+
+        collapse_previous = self.get_fall_previous_frame(
+            now,
+            self.collapse_window
+        )
+
+        angle_change = 0.0
+        collapse_drop = 0.0
+        collapse = False
+
+        if collapse_previous is not None:
+
+            angle_change = (
+                body_angle - collapse_previous["body_angle"]
+            )
+
+            collapse_drop = (
+                smoothed_hip_y - collapse_previous["hip_y"]
+            )
+
+            collapse = (
+                angle_change >= self.collapse_angle_change
+                and horizontal_body
+                and (
+                    collapse_drop >= self.collapse_drop_threshold
+                    or baseline_drop >= self.collapse_drop_threshold
+                )
+                and not quick_fall
+            )
+
+        # ---------------------------------
+        # 11. CLASSIFY FALL PATTERN
+        # ---------------------------------
+
+        detected_type = None
+
+        # A quick fall has priority because it has
+        # stronger short-term downward movement evidence.
+        if quick_fall:
+            detected_type = "Quick Fall"
+
+        elif collapse:
+            detected_type = "Collapse"
+
+        elif slow_fall:
+            detected_type = "Slow Fall"
+
+        # ---------------------------------
+        # 12. START OR UPDATE CANDIDATE
+        # ---------------------------------
+
+        if detected_type is not None:
 
             if self.fall_candidate_since is None:
 
                 self.fall_candidate_since = now
-
+                self.fall_candidate_type = detected_type
                 self.fall_state = "Possible Fall"
 
-        # =====================================
-        # 23.9 CONFIRM FALL
-        # =====================================
+            elif self.fall_state != "Fall Detected":
+
+                priority = {
+                    "Slow Fall": 1,
+                    "Collapse": 2,
+                    "Quick Fall": 3
+                }
+
+                current_priority = priority.get(
+                    self.fall_candidate_type, 0
+                )
+
+                new_priority = priority.get(
+                    detected_type, 0
+                )
+
+                if new_priority > current_priority:
+                    self.fall_candidate_type = detected_type
+
+        # ---------------------------------
+        # 13. CONFIRM POSSIBLE FALL
+        # ---------------------------------
+
+        if self.fall_candidate_since is not None:
+
+            if not horizontal_body:
+
+                self.reset_fall_candidate()
+
+            else:
+
+                confirmation_elapsed = (
+                    now - self.fall_candidate_since
+                )
+
+                if (
+                    confirmation_elapsed
+                    >= self.fall_confirmation_time
+                ):
+
+                    self.fall_state = "Fall Detected"
+
+                    self.fall_type = (
+                        self.fall_candidate_type or "Unknown"
+                    )
+
+                    self.fall_alert = True
+
+                    if self.fall_detected_since is None:
+                        self.fall_detected_since = now
+
+        # ---------------------------------
+        # 14. EXPIRE UNCONFIRMED CANDIDATE
+        # ---------------------------------
 
         if (
-            horizontal_body
-            and self.fall_candidate_since is not None
-        ):
-
-            elapsed = (
-                now - self.fall_candidate_since
-            )
-
-            if elapsed >= self.fall_confirmation_time:
-
-                self.fall_state = "Fall Detected"
-
-                self.fall_alert = True
-
-                if self.fall_detected_since is None:
-
-                    self.fall_detected_since = now
-
-        # =====================================
-        # 23.10 EXPIRE UNCONFIRMED CANDIDATE
-        # =====================================
-
-        if (
-            self.fall_recent_drop_time is not None
-            and not recent_drop
+            self.fall_candidate_since is not None
             and self.fall_state != "Fall Detected"
         ):
 
-            self.fall_recent_drop_time = None
+            candidate_duration = (
+                now - self.fall_candidate_since
+            )
 
-            self.fall_candidate_since = None
+            if (
+                candidate_duration
+                > self.fall_candidate_timeout
+            ):
+                self.reset_fall_candidate()
+
+        # ---------------------------------
+        # 15. RECOVERY DETECTION
+        # ---------------------------------
+
+        if (
+            body_angle < self.fall_reset_angle
+            and self.fall_state == "Fall Detected"
+        ):
 
             self.fall_state = "Normal"
-
-        # =====================================
-        # 23.11 RESET WHEN PERSON RETURNS UPRIGHT
-        # =====================================
-
-        if body_angle < self.fall_reset_angle:
+            self.fall_alert = False
+            self.fall_type = "None"
 
             self.fall_candidate_since = None
-
+            self.fall_candidate_type = None
             self.fall_detected_since = None
 
-            self.fall_recent_drop_time = None
+            self.descent_started_at = None
+            self.descent_start_hip_y = None
 
-            self.fall_state = "Normal"
+            self.upright_hip_history.clear()
+            self.upright_hip_history.append(
+                smoothed_hip_y
+            )
 
-            self.fall_alert = False
+            self.upright_hip_y = smoothed_hip_y
+            self.upright_angle = body_angle
 
-        # =====================================
-        # 23.12 RETURN FALL RESULTS
-        # =====================================
+        elif (
+            body_angle < self.fall_reset_angle
+            and self.fall_state == "Possible Fall"
+        ):
+
+            self.reset_fall_candidate()
+
+            self.descent_started_at = None
+            self.descent_start_hip_y = None
+
+            self.upright_hip_y = smoothed_hip_y
+
+        # ---------------------------------
+        # 16. BUILD FINAL RESULT
+        # ---------------------------------
+
+        displayed_type = "None"
+
+        if self.fall_state == "Fall Detected":
+            displayed_type = self.fall_type
+
+        elif self.fall_candidate_type is not None:
+            displayed_type = self.fall_candidate_type
+
+        if self.fall_state == "Fall Detected":
+            detection_status = "Confirmed fall"
+
+        elif self.fall_state == "Possible Fall":
+            detection_status = "Checking possible fall"
+
+        else:
+            detection_status = "Monitoring"
 
         result.update({
-
             "fall_detected": (
                 self.fall_state == "Fall Detected"
             ),
-
             "fall_state": self.fall_state,
-
+            "fall_type": displayed_type,
             "body_angle": round(body_angle, 2),
-
             "vertical_drop": round(vertical_drop, 4),
-
-            "fall_alert": self.fall_alert
-
+            "fall_alert": self.fall_alert,
+            "baseline_drop": round(baseline_drop, 4),
+            "gradual_drop": round(gradual_drop, 4),
+            "angle_change": round(angle_change, 2),
+            "descent_duration": round(descent_duration, 2),
+            "detection_status": detection_status
         })
 
         return result
