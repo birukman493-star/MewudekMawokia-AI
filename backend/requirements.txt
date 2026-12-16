@@ -476,3 +476,10 @@ Primary: Free local processing
 
 
   only one this not working : direction in place but alway be stationary(not woking) , please update this
+
+  ######################################
+  First step: We'll define the fall-detection conditions:
+1. Detect a sudden change from upright to horizontal posture.
+2. Detect rapid downward body movement.
+3. Confirm the person remains in a lying position.
+4. Trigger a fall alert only after confirmation to reduce false alarms.

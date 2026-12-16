@@ -93,10 +93,7 @@ def draw_pose(frame, landmarks):
 
     visible_points = {}
 
-    # =====================================
-    # 4.1 COLLECT AVAILABLE LANDMARKS
-    # =====================================
-
+    # Collect available landmarks
     for index, landmark in enumerate(landmarks):
 
         visibility = getattr(
@@ -116,10 +113,7 @@ def draw_pose(frame, landmarks):
 
         visible_points[index] = (x, y)
 
-    # =====================================
-    # 4.2 DRAW BLUE CONNECTIONS
-    # =====================================
-
+    # Draw connections
     for start, end in POSE_CONNECTIONS:
 
         if start not in visible_points:
@@ -137,10 +131,7 @@ def draw_pose(frame, landmarks):
             cv2.LINE_AA
         )
 
-    # =====================================
-    # 4.3 DRAW GREEN LANDMARK DOTS
-    # =====================================
-
+    # Draw landmarks
     for x, y in visible_points.values():
 
         cv2.circle(
@@ -195,7 +186,46 @@ def valid_pose(landmarks):
 
 
 # =====================================
-# 6. DISPLAY ANALYSIS
+# 6. DISPLAY FALL STATUS
+# =====================================
+
+def display_fall_status(frame, fall_data):
+
+    if fall_data is None:
+        return frame
+
+    fall_state = fall_data["fall_state"]
+
+    if fall_state == "Fall Detected":
+
+        color = (0, 0, 255)
+
+    elif fall_state == "Possible Fall":
+
+        color = (0, 165, 255)
+
+    else:
+
+        color = (0, 255, 0)
+
+    height, width = frame.shape[:2]
+
+    x = max(20, width - 330)
+
+    display_text(
+        frame,
+        f"FALL STATUS: {fall_state}",
+        (x, 35),
+        color,
+        0.65,
+        2
+    )
+
+    return frame
+
+
+# =====================================
+# 7. DISPLAY MOVEMENT ANALYSIS
 # =====================================
 
 def display_analysis(
@@ -208,10 +238,7 @@ def display_analysis(
     rotation_data
 ):
 
-    # =====================================
     # POSTURE
-    # =====================================
-
     posture = posture_data["movement"]
 
     display_text(
@@ -221,10 +248,7 @@ def display_analysis(
         (0, 255, 255)
     )
 
-    # =====================================
     # ACTIVITY
-    # =====================================
-
     activity = walking_data["activity"]
 
     display_text(
@@ -234,10 +258,7 @@ def display_analysis(
         (0, 255, 0)
     )
 
-    # =====================================
     # MOVEMENT DIRECTION
-    # =====================================
-
     direction = walking_data["walking_direction"]
 
     display_text(
@@ -247,10 +268,7 @@ def display_analysis(
         (255, 255, 0)
     )
 
-    # =====================================
     # MOVEMENT SCORE
-    # =====================================
-
     score = walking_data["movement_score"]
 
     display_text(
@@ -260,10 +278,7 @@ def display_analysis(
         (255, 255, 255)
     )
 
-    # =====================================
     # KNEE ANGLES
-    # =====================================
-
     display_text(
         frame,
         f"2D Left Knee: {knee_data['left_knee_angle']}",
@@ -276,10 +291,7 @@ def display_analysis(
         (20, 220)
     )
 
-    # =====================================
     # HIP ANGLES
-    # =====================================
-
     display_text(
         frame,
         f"2D Left Hip: {hip_data['left_hip_angle']}",
@@ -292,10 +304,7 @@ def display_analysis(
         (20, 285)
     )
 
-    # =====================================
     # TRUNK ANALYSIS
-    # =====================================
-
     display_text(
         frame,
         f"Trunk Inclination: {trunk_data['trunk_inclination_3d']}",
@@ -314,20 +323,14 @@ def display_analysis(
         (20, 385)
     )
 
-    # =====================================
     # BODY ROTATION
-    # =====================================
-
     display_text(
         frame,
         f"Body Rotation: {rotation_data['rotation_difference']}",
         (20, 425)
     )
 
-    # =====================================
     # WALKING DIAGNOSTICS
-    # =====================================
-
     display_text(
         frame,
         f"Left Foot Lift: {walking_data['left_foot_lift']}",
@@ -356,7 +359,7 @@ def display_analysis(
 
 
 # =====================================
-# 7. CHECK CAMERA
+# 8. CHECK CAMERA
 # =====================================
 
 if not camera.is_available():
@@ -372,6 +375,7 @@ else:
     print("Posture: Standing / Sitting / Other")
     print("Activity: Stationary / Walking / Walking in Place")
     print("Direction: Forward / Backward / Left / Right / In Place")
+    print("Fall Detection: Normal / Possible Fall / Fall Detected")
     print("Press Q to exit.")
     print("------------------------------------------")
 
@@ -391,7 +395,7 @@ else:
             frame_count += 1
 
             # =====================================
-            # 8. DETECT BODY LANDMARKS
+            # 9. DETECT BODY LANDMARKS
             # =====================================
 
             detection = detector.detect_all(frame)
@@ -402,8 +406,10 @@ else:
                 "pose_world_landmarks"
             ]
 
+            fall_data = None
+
             # =====================================
-            # 9. CHECK HUMAN DETECTION
+            # 10. CHECK HUMAN DETECTION
             # =====================================
 
             if landmarks_list and world_landmarks_list:
@@ -412,7 +418,7 @@ else:
                 person_3d = world_landmarks_list[0]
 
                 # =====================================
-                # 10. DRAW SKELETON
+                # 11. DRAW SKELETON
                 # =====================================
 
                 frame = draw_pose(
@@ -421,7 +427,17 @@ else:
                 )
 
                 # =====================================
-                # 11. VALIDATE LANDMARKS
+                # 12. FALL DETECTION
+                # =====================================
+                # Uses 2D image landmarks.
+                # Independent of knee and ankle visibility.
+
+                fall_data = analyzer.analyze_fall(
+                    person
+                )
+
+                # =====================================
+                # 13. VALIDATE MOVEMENT LANDMARKS
                 # =====================================
 
                 if (
@@ -430,7 +446,7 @@ else:
                 ):
 
                     # =====================================
-                    # 12. POSTURE ANALYSIS
+                    # 14. POSTURE ANALYSIS
                     # =====================================
 
                     posture_data = analyzer.detect_standing(
@@ -438,7 +454,7 @@ else:
                     )
 
                     # =====================================
-                    # 13. 2D KNEE ANALYSIS
+                    # 15. 2D KNEE ANALYSIS
                     # =====================================
 
                     knee_data = analyzer.analyze_knee(
@@ -446,7 +462,7 @@ else:
                     )
 
                     # =====================================
-                    # 14. 2D HIP ANALYSIS
+                    # 16. 2D HIP ANALYSIS
                     # =====================================
 
                     hip_data = analyzer.analyze_hip(
@@ -454,7 +470,7 @@ else:
                     )
 
                     # =====================================
-                    # 15. 3D KNEE ANALYSIS
+                    # 17. 3D KNEE ANALYSIS
                     # =====================================
 
                     knee_3d_data = analyzer.analyze_knee_3d(
@@ -462,7 +478,7 @@ else:
                     )
 
                     # =====================================
-                    # 16. 3D HIP ANALYSIS
+                    # 18. 3D HIP ANALYSIS
                     # =====================================
 
                     hip_3d_data = analyzer.analyze_hip_3d(
@@ -470,7 +486,7 @@ else:
                     )
 
                     # =====================================
-                    # 17. TRUNK ANALYSIS
+                    # 19. TRUNK ANALYSIS
                     # =====================================
 
                     trunk_data = analyzer.analyze_trunk_inclination(
@@ -478,7 +494,7 @@ else:
                     )
 
                     # =====================================
-                    # 18. TRUNK DIRECTION
+                    # 20. TRUNK DIRECTION
                     # =====================================
 
                     trunk_direction = analyzer.analyze_trunk_direction(
@@ -486,7 +502,7 @@ else:
                     )
 
                     # =====================================
-                    # 19. BODY ROTATION
+                    # 21. BODY ROTATION
                     # =====================================
 
                     rotation_data = analyzer.analyze_body_rotation(
@@ -494,7 +510,7 @@ else:
                     )
 
                     # =====================================
-                    # 20. WALKING ANALYSIS
+                    # 22. WALKING ANALYSIS
                     # =====================================
 
                     walking_data = analyzer.analyze_walking(
@@ -502,7 +518,7 @@ else:
                     )
 
                     # =====================================
-                    # 21. DISPLAY ANALYSIS
+                    # 23. DISPLAY MOVEMENT ANALYSIS
                     # =====================================
 
                     frame = display_analysis(
@@ -516,7 +532,7 @@ else:
                     )
 
                     # =====================================
-                    # 22. TERMINAL OUTPUT
+                    # 24. TERMINAL OUTPUT
                     # =====================================
 
                     if frame_count % 15 == 0:
@@ -525,7 +541,8 @@ else:
                             f"Posture: {posture_data['movement']} | "
                             f"Activity: {walking_data['activity']} | "
                             f"Direction: {walking_data['walking_direction']} | "
-                            f"Score: {walking_data['movement_score']}"
+                            f"Score: {walking_data['movement_score']} | "
+                            f"Fall: {fall_data['fall_state']}"
                         )
 
                 else:
@@ -533,7 +550,7 @@ else:
                     display_text(
                         frame,
                         "Body landmarks not sufficiently visible",
-                        (20, 35),
+                        (20, 70),
                         (0, 165, 255)
                     )
 
@@ -547,7 +564,16 @@ else:
                 )
 
             # =====================================
-            # 23. DISPLAY CAMERA
+            # 25. DISPLAY FALL STATUS
+            # =====================================
+
+            frame = display_fall_status(
+                frame,
+                fall_data
+            )
+
+            # =====================================
+            # 26. DISPLAY CAMERA
             # =====================================
 
             cv2.imshow(
@@ -565,7 +591,7 @@ else:
     finally:
 
         # =====================================
-        # 24. RELEASE RESOURCES
+        # 27. RELEASE RESOURCES
         # =====================================
 
         camera.release()
