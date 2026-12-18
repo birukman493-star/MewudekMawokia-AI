@@ -1,11 +1,30 @@
-const API_URL = "http://127.0.0.1:8000";
+const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
 
-export async function checkBackend() {
-  const response = await fetch(`${API_URL}/health`);
+async function request(path, { method = 'GET', body } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  const token = localStorage.getItem('token');
+  if (token) headers.Authorization = `Bearer ${token}`;
 
-  if (!response.ok) {
-    throw new Error("Backend connection failed");
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed.');
   }
-
-  return await response.json();
+  return data;
 }
+
+export const register = (payload) =>
+  request('/auth/register', { method: 'POST', body: payload });
+
+export const login = (email, password) =>
+  request('/auth/login', { method: 'POST', body: { email, password } });
+
+export const getMe = () => request('/auth/me');
+
+// role is 'admin', 'caregiver', or 'patient'
+export const getDashboard = (role) => request(`/${role}/dashboard`);

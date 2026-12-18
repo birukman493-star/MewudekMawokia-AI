@@ -1,22 +1,34 @@
+import { Routes, Route, Navigate } from 'react-router-dom';
+import PublicLayout from './components/PublicLayout';
+import ProtectedRoute from './components/ProtectedRoute';
+import { Home, About, Contact } from './pages/Public';
+import Login from './pages/Login';
+import Register from './pages/Register';
+import AdminDashboard from './pages/dashboards/AdminDashboard';
+import CaregiverDashboard from './pages/dashboards/CaregiverDashboard';
+import PatientDashboard from './pages/dashboards/PatientDashboard';
 
-import { useEffect, useState } from "react";
-import { checkBackend } from "./services/api";
-
-function App() {
-  const [status, setStatus] = useState("Checking backend...");
-
-  useEffect(() => {
-    checkBackend()
-      .then((data) => setStatus(data.status))
-      .catch(() => setStatus("Backend connection failed"));
-  }, []);
-
+export default function App() {
   return (
-    <div>
-      <h1>GenHack</h1>
-      <h2>Backend Status: {status}</h2>
-    </div>
+    <Routes>
+      {/* Public website */}
+      <Route element={<PublicLayout />}>
+        <Route path="/" element={<Home />} />
+        <Route path="/about" element={<About />} />
+        <Route path="/contact" element={<Contact />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
+      </Route>
+
+      {/* Role-protected dashboards */}
+      <Route path="/admin/dashboard"
+        element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>} />
+      <Route path="/caregiver/dashboard"
+        element={<ProtectedRoute role="caregiver"><CaregiverDashboard /></ProtectedRoute>} />
+      <Route path="/patient/dashboard"
+        element={<ProtectedRoute role="patient"><PatientDashboard /></ProtectedRoute>} />
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }
-
-export default App;

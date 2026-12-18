@@ -1,4 +1,5 @@
 @echo off
-call .venv\Scripts\activate.bat
-python -m uvicorn app.main:app
+cd /d "%~dp0"
+echo Starting SafeMotion AI server...
+.\.venv\Scripts\uvicorn.exe app.main:app --reload
 pause
