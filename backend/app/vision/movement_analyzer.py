@@ -54,12 +54,12 @@ class MovementAnalyzer:
         self.minimum_shoulder_width_change = 0.025
         self.current_activity = "Stationary"
 
-        # 6. FALL DETECTION
+        # =====================================
+        # 6. FALL DETECTION SETTINGS
+        # =====================================
 
-        # Time-based history; not dependent on camera FPS.
         self.fall_history = deque(maxlen=600)
 
-        # Smooth measurements over recent frames.
         self.fall_angle_smoothing = deque(maxlen=5)
         self.fall_hip_smoothing = deque(maxlen=5)
 
@@ -94,6 +94,14 @@ class MovementAnalyzer:
         self.fall_candidate_type = None
         self.fall_detected_since = None
 
+        # Candidate cancellation debounce
+        self.fall_candidate_upright_since = None
+        self.fall_candidate_cancel_time = 0.45
+
+        # Recovery debounce
+        self.fall_recovery_since = None
+        self.fall_recovery_time = 0.8
+
         # Upright reference calibration
         self.upright_hip_history = deque(maxlen=90)
         self.upright_hip_y = None
@@ -107,7 +115,7 @@ class MovementAnalyzer:
         self.last_valid_fall_time = None
         self.invalid_landmark_timeout = 2.0
 
-        # Prevents repeated fall measurements from old history.
+        # History duration
         self.fall_history_duration = 5.0
 
     # =====================================
@@ -1104,13 +1112,13 @@ class MovementAnalyzer:
         if not candidates:
             return None
 
-        # Use the frame closest to the requested time window.
         return candidates[-1]
 
     def reset_fall_candidate(self):
 
         self.fall_candidate_since = None
         self.fall_candidate_type = None
+        self.fall_candidate_upright_since = None
 
         if self.fall_state == "Possible Fall":
             self.fall_state = "Normal"
@@ -1125,6 +1133,8 @@ class MovementAnalyzer:
 
         self.descent_started_at = None
         self.descent_start_hip_y = None
+
+        self.fall_recovery_since = None
 
         if clear_baseline:
             self.upright_hip_history.clear()
@@ -1170,11 +1180,8 @@ class MovementAnalyzer:
                     now - self.last_valid_fall_time
                 )
 
-                # Clear an unconfirmed candidate after
-                # prolonged loss of the person's landmarks.
                 if (
-                    invalid_duration
-                    >= self.invalid_landmark_timeout
+                    invalid_duration >= self.invalid_landmark_timeout
                     and self.fall_state != "Fall Detected"
                 ):
                     self.reset_fall_tracking(
@@ -1246,6 +1253,10 @@ class MovementAnalyzer:
             body_angle >= self.fall_angle_threshold
         )
 
+        upright_body = (
+            body_angle < self.fall_reset_angle
+        )
+
         # ---------------------------------
         # 5. STORE TIME-BASED HISTORY
         # ---------------------------------
@@ -1256,7 +1267,6 @@ class MovementAnalyzer:
             "body_angle": body_angle
         })
 
-        # Remove old history by timestamp.
         while (
             self.fall_history
             and now - self.fall_history[0]["time"]
@@ -1278,8 +1288,6 @@ class MovementAnalyzer:
                 smoothed_hip_y
             )
 
-            # Median is less affected by occasional
-            # inaccurate hip landmark positions.
             if len(self.upright_hip_history) >= 5:
 
                 self.upright_hip_y = self.median_value(
@@ -1310,7 +1318,7 @@ class MovementAnalyzer:
                 self.descent_started_at = now
                 self.descent_start_hip_y = smoothed_hip_y
 
-        elif body_angle < 25.0:
+        elif upright_body:
 
             self.descent_started_at = None
             self.descent_start_hip_y = None
@@ -1416,8 +1424,6 @@ class MovementAnalyzer:
 
         detected_type = None
 
-        # A quick fall has priority because it has
-        # stronger short-term downward movement evidence.
         if quick_fall:
             detected_type = "Quick Fall"
 
@@ -1438,6 +1444,7 @@ class MovementAnalyzer:
                 self.fall_candidate_since = now
                 self.fall_candidate_type = detected_type
                 self.fall_state = "Possible Fall"
+                self.fall_candidate_upright_since = None
 
             elif self.fall_state != "Fall Detected":
 
@@ -1464,31 +1471,46 @@ class MovementAnalyzer:
 
         if self.fall_candidate_since is not None:
 
-            if not horizontal_body:
+            candidate_duration = (
+                now - self.fall_candidate_since
+            )
 
-                self.reset_fall_candidate()
+            # A brief angle fluctuation should not cancel
+            # a candidate immediately.
+            if upright_body and baseline_drop < 0.035:
+
+                if self.fall_candidate_upright_since is None:
+                    self.fall_candidate_upright_since = now
+
+                elif (
+                    now - self.fall_candidate_upright_since
+                    >= self.fall_candidate_cancel_time
+                    and self.fall_state != "Fall Detected"
+                ):
+                    self.reset_fall_candidate()
 
             else:
+                self.fall_candidate_upright_since = None
 
-                confirmation_elapsed = (
-                    now - self.fall_candidate_since
+            # Confirm only when the person remains in a
+            # low/horizontal posture with a measurable drop.
+            if (
+                self.fall_candidate_since is not None
+                and horizontal_body
+                and baseline_drop >= 0.035
+                and candidate_duration >= self.fall_confirmation_time
+            ):
+
+                self.fall_state = "Fall Detected"
+
+                self.fall_type = (
+                    self.fall_candidate_type or "Unknown"
                 )
 
-                if (
-                    confirmation_elapsed
-                    >= self.fall_confirmation_time
-                ):
+                self.fall_alert = True
 
-                    self.fall_state = "Fall Detected"
-
-                    self.fall_type = (
-                        self.fall_candidate_type or "Unknown"
-                    )
-
-                    self.fall_alert = True
-
-                    if self.fall_detected_since is None:
-                        self.fall_detected_since = now
+                if self.fall_detected_since is None:
+                    self.fall_detected_since = now
 
         # ---------------------------------
         # 14. EXPIRE UNCONFIRMED CANDIDATE
@@ -1503,43 +1525,57 @@ class MovementAnalyzer:
                 now - self.fall_candidate_since
             )
 
-            if (
-                candidate_duration
-                > self.fall_candidate_timeout
-            ):
+            if candidate_duration > self.fall_candidate_timeout:
                 self.reset_fall_candidate()
 
         # ---------------------------------
         # 15. RECOVERY DETECTION
         # ---------------------------------
 
-        if (
-            body_angle < self.fall_reset_angle
-            and self.fall_state == "Fall Detected"
-        ):
+        if self.fall_state == "Fall Detected":
 
-            self.fall_state = "Normal"
-            self.fall_alert = False
-            self.fall_type = "None"
+            if upright_body and baseline_drop < 0.05:
 
-            self.fall_candidate_since = None
-            self.fall_candidate_type = None
-            self.fall_detected_since = None
+                if self.fall_recovery_since is None:
+                    self.fall_recovery_since = now
 
-            self.descent_started_at = None
-            self.descent_start_hip_y = None
+                elif (
+                    now - self.fall_recovery_since
+                    >= self.fall_recovery_time
+                ):
 
-            self.upright_hip_history.clear()
-            self.upright_hip_history.append(
-                smoothed_hip_y
-            )
+                    self.fall_state = "Normal"
+                    self.fall_alert = False
+                    self.fall_type = "None"
 
-            self.upright_hip_y = smoothed_hip_y
-            self.upright_angle = body_angle
+                    self.fall_candidate_since = None
+                    self.fall_candidate_type = None
+                    self.fall_detected_since = None
+
+                    self.fall_candidate_upright_since = None
+                    self.fall_recovery_since = None
+
+                    self.descent_started_at = None
+                    self.descent_start_hip_y = None
+
+                    self.upright_hip_history.clear()
+                    self.upright_hip_history.append(
+                        smoothed_hip_y
+                    )
+
+                    self.upright_hip_y = smoothed_hip_y
+                    self.upright_angle = body_angle
+
+            else:
+                self.fall_recovery_since = None
 
         elif (
-            body_angle < self.fall_reset_angle
-            and self.fall_state == "Possible Fall"
+            self.fall_state == "Possible Fall"
+            and upright_body
+            and baseline_drop < 0.035
+            and self.fall_candidate_upright_since is not None
+            and now - self.fall_candidate_upright_since
+            >= self.fall_candidate_cancel_time
         ):
 
             self.reset_fall_candidate()
@@ -1566,6 +1602,9 @@ class MovementAnalyzer:
 
         elif self.fall_state == "Possible Fall":
             detection_status = "Checking possible fall"
+
+        elif self.descent_started_at is not None:
+            detection_status = "Tracking descent"
 
         else:
             detection_status = "Monitoring"

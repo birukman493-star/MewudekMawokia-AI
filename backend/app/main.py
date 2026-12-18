@@ -303,6 +303,21 @@ def display_fall_status(frame, fall_data):
         1
     )
 
+    # Fall direction (optional)
+    direction = fall_data.get(
+        "fall_direction",
+        "Unknown"
+    )
+
+    display_text(
+        frame,
+        f"DIRECTION: {direction}",
+        (x, 320),
+        (255, 255, 255),
+        0.45,
+        1
+    )
+
     return frame
 
 
@@ -450,7 +465,8 @@ def print_fall_diagnostics(fall_data):
         f"Baseline Drop: {fall_data['baseline_drop']} | "
         f"Gradual Drop: {fall_data['gradual_drop']} | "
         f"Angle Change: {fall_data['angle_change']} | "
-        f"Descent: {fall_data['descent_duration']}s"
+        f"Descent: {fall_data['descent_duration']}s | "
+        f"Direction: {fall_data.get('fall_direction', 'Unknown')}"
     )
 
 
@@ -472,7 +488,8 @@ else:
     print("Activity: Stationary / Walking / Walking in Place")
     print("Direction: Forward / Backward / Left / Right / In Place")
     print("Fall: Normal / Possible Fall / Fall Detected")
-    print("Fall types: Quick Fall / Slow Fall / Collapse")
+    print("Fall patterns: Quick Fall / Slow Fall / Collapse")
+    print("Fall direction: Unknown unless provided by analyzer")
     print("Press Q to exit.")
     print("------------------------------------------")
 
@@ -481,6 +498,10 @@ else:
     try:
 
         while True:
+
+            # =====================================
+            # 10. CAPTURE CAMERA FRAME
+            # =====================================
 
             frame = camera.get_frame()
 
@@ -492,21 +513,25 @@ else:
             frame_count += 1
 
             # =====================================
-            # 10. DETECT BODY LANDMARKS
+            # 11. DETECT BODY LANDMARKS
             # =====================================
 
             detection = detector.detect_all(frame)
 
-            landmarks_list = detection["pose_landmarks"]
+            landmarks_list = detection.get(
+                "pose_landmarks",
+                []
+            )
 
-            world_landmarks_list = detection[
-                "pose_world_landmarks"
-            ]
+            world_landmarks_list = detection.get(
+                "pose_world_landmarks",
+                []
+            )
 
             fall_data = None
 
             # =====================================
-            # 11. CHECK IMAGE LANDMARKS
+            # 12. CHECK IMAGE LANDMARKS
             # =====================================
 
             if landmarks_list:
@@ -526,17 +551,17 @@ else:
                 )
 
                 # =====================================
-                # 12. FALL DETECTION
+                # 13. FALL DETECTION
                 # =====================================
-                # Independent of full-body visibility
-                # and 3D landmark availability.
+                # Keep using the current one-argument
+                # analyze_fall method.
 
                 fall_data = analyzer.analyze_fall(
                     person
                 )
 
                 # =====================================
-                # 13. MOVEMENT ANALYSIS
+                # 14. MOVEMENT ANALYSIS
                 # =====================================
 
                 if (
@@ -622,12 +647,15 @@ else:
 
                 # FALL TERMINAL OUTPUT
                 if frame_count % 15 == 0:
-                    print_fall_diagnostics(fall_data)
+
+                    print_fall_diagnostics(
+                        fall_data
+                    )
 
             else:
 
                 # =====================================
-                # 14. NO PERSON DETECTED
+                # 15. NO PERSON DETECTED
                 # =====================================
 
                 display_text(
@@ -637,16 +665,21 @@ else:
                     (0, 0, 255)
                 )
 
-                # IMPORTANT:
-                # Continue calling the analyzer so it can
-                # handle missing landmarks and stale candidates.
-                fall_data = analyzer.analyze_fall(None)
+                # Continue calling analyzer so it can
+                # handle missing landmarks and candidates.
+
+                fall_data = analyzer.analyze_fall(
+                    None
+                )
 
                 if frame_count % 15 == 0:
-                    print_fall_diagnostics(fall_data)
+
+                    print_fall_diagnostics(
+                        fall_data
+                    )
 
             # =====================================
-            # 15. DISPLAY FALL STATUS
+            # 16. DISPLAY FALL STATUS
             # =====================================
 
             frame = display_fall_status(
@@ -655,7 +688,7 @@ else:
             )
 
             # =====================================
-            # 16. DISPLAY CAMERA
+            # 17. DISPLAY CAMERA
             # =====================================
 
             cv2.imshow(
@@ -669,6 +702,12 @@ else:
     except KeyboardInterrupt:
 
         print("\nSafeStep AI stopped.")
+
+    except Exception as error:
+
+        print(f"\nSafeStep AI error: {error}")
+
+        raise
 
     finally:
 
