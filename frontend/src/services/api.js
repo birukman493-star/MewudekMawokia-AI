@@ -27,6 +27,12 @@ export const login = (email, password) =>
 
 export const getMe = () => request('/auth/me');
 
+export const forgotPassword = (email) =>
+  request('/auth/forgot-password', { method: 'POST', body: { email } });
+
+export const resetPassword = (token, password) =>
+  request('/auth/reset-password', { method: 'POST', body: { token, password } });
+
 // Dashboards
 export const getDashboard = (role) => request(`/${role}/dashboard`);
 
@@ -45,7 +51,6 @@ export const getMyFalls = () => request('/patient/falls');
 
 // Patient: live camera view.
 // Reads the MJPEG stream with the login header and calls onFrame(blob) for each frame.
-// Resolves when the server ends the stream; throws on errors.
 export async function streamPreviewFrames(onFrame, signal) {
   const token = localStorage.getItem('token');
 
@@ -89,13 +94,13 @@ export async function streamPreviewFrames(onFrame, signal) {
     while (true) {
       const start = findMarker(0xd8, 0);
       if (start === -1) {
-        buffer = new Uint8Array(0); // only headers so far; nothing to keep
+        buffer = new Uint8Array(0);
         break;
       }
 
       const end = findMarker(0xd9, start + 2);
       if (end === -1) {
-        buffer = buffer.slice(start); // keep the partial frame for the next chunk
+        buffer = buffer.slice(start);
         break;
       }
 
@@ -128,9 +133,28 @@ export const getOpenAssistance = () => request('/caregiver/assistance-requests')
 export const acknowledgeAssistance = (requestId) =>
   request(`/caregiver/assistance-requests/${requestId}/acknowledge`, { method: 'POST' });
 
-// Admin
+// Admin: overview, users, settings, activity
 export const getAdminOverview = () => request('/admin/overview');
 export const getAdminUsers = () => request('/admin/users');
+export const getAdminUser = (id) => request(`/admin/users/${id}`);
+export const createAdminUser = (payload) =>
+  request('/admin/users', { method: 'POST', body: payload });
+export const updateAdminUser = (id, payload) =>
+  request(`/admin/users/${id}`, { method: 'PUT', body: payload });
+export const deleteAdminUser = (id) =>
+  request(`/admin/users/${id}`, { method: 'DELETE' });
+export const getAdminSettings = () => request('/admin/settings');
+export const saveAdminSettings = (publicRegistration) =>
+  request('/admin/settings', {
+    method: 'PUT',
+    body: { public_registration: publicRegistration },
+  });
+export const getAdminActivity = (days = 7) => request(`/admin/activity?days=${days}`);
+export const getAdminPatientActivity = (days = 7) =>
+  request(`/admin/patients/activity?days=${days}`);
+export const getAdminFalls = (limit = 30) => request(`/admin/falls?limit=${limit}`);
+
+// Admin: assignments (existing routes)
 export const getAssignments = () => request('/admin/assignments');
 export const createAssignment = (caregiverId, patientId) =>
   request('/admin/assignments', {

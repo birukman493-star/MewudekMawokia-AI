@@ -1,3 +1,7 @@
+import hashlib
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 import jwt
@@ -5,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
-from app.database.db import get_connection
+from app.database.db import get_connection, get_setting
 from app.services.auth_service import (
     create_access_token,
     decode_token,
@@ -13,16 +17,20 @@ from app.services.auth_service import (
     to_public_user,
     verify_password,
 )
+from app.services.email_service import send_password_reset
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 bearer = HTTPBearer()
+
+RESET_MINUTES = 30
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 class RegisterIn(BaseModel):
     full_name: str
     email: str
     password: str
-    # Public registration accepts only these two roles. Admin is never accepted.
     role: Literal["caregiver", "patient"]
 
 
@@ -31,8 +39,31 @@ class LoginIn(BaseModel):
     password: str
 
 
+class ForgotIn(BaseModel):
+    email: str
+
+
+class ResetIn(BaseModel):
+    token: str
+    password: str
+
+
+def _now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
 @router.post("/register", status_code=201)
 def register(data: RegisterIn):
+    if get_setting("public_registration", "1") != "1":
+        raise HTTPException(
+            403,
+            "Public registration is turned off. Ask an administrator to create your account.",
+        )
+
     email = data.email.strip().lower()
 
     if len(data.password) < 8:
@@ -40,8 +71,7 @@ def register(data: RegisterIn):
 
     conn = get_connection()
     try:
-        exists = conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone()
-        if exists:
+        if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
             raise HTTPException(409, "An account with this email already exists.")
 
         cur = conn.execute(
@@ -68,6 +98,9 @@ def login(data: LoginIn):
     if not row or not verify_password(data.password, row["password_hash"]):
         raise HTTPException(401, "Invalid email or password.")
 
+    if not row["is_active"]:
+        raise HTTPException(403, "This account has been deactivated. Contact an administrator.")
+
     # The role comes from the database row, not from the request
     token = create_access_token(row["id"], row["role"])
     return {"token": token, "user": to_public_user(row)}
@@ -81,12 +114,16 @@ def get_current_user(creds: HTTPAuthorizationCredentials = Depends(bearer)) -> d
 
     conn = get_connection()
     try:
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (int(payload["sub"]),)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM users WHERE id = ?", (int(payload["sub"]),)
+        ).fetchone()
     finally:
         conn.close()
 
-    if not row:
+    if row is None:
         raise HTTPException(401, "Account not found.")
+    if not row["is_active"]:
+        raise HTTPException(401, "This account has been deactivated.")
     return to_public_user(row)
 
 
@@ -102,3 +139,72 @@ def require_role(*allowed_roles: str):
 @router.get("/me")
 def me(user: dict = Depends(get_current_user)):
     return user
+
+
+@router.post("/forgot-password")
+def forgot_password(data: ForgotIn):
+    # Always the same reply, so people cannot discover which emails have accounts
+    generic = {"message": "If an account exists for that email, a reset link has been sent."}
+    email = data.email.strip().lower()
+
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, full_name, email, is_active FROM users WHERE email = ?", (email,)
+        ).fetchone()
+        if row is None or not row["is_active"]:
+            return generic
+
+        token = secrets.token_urlsafe(32)
+        expires = (_now_utc() + timedelta(minutes=RESET_MINUTES)).strftime(TIME_FORMAT)
+        conn.execute(
+            "INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
+            (row["id"], _token_hash(token), expires),
+        )
+        conn.commit()
+        full_name, to_email = row["full_name"], row["email"]
+    finally:
+        conn.close()
+
+    link = f"{FRONTEND_URL}/reset-password?token={token}"
+    try:
+        send_password_reset(to_email, link, full_name)
+    except Exception as error:
+        print(f"Password reset email failed: {error}")
+
+    return generic
+
+
+@router.post("/reset-password")
+def reset_password(data: ResetIn):
+    if len(data.password) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters.")
+
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, user_id, expires_at, used_at FROM password_reset_tokens WHERE token_hash = ?",
+            (_token_hash(data.token.strip()),),
+        ).fetchone()
+
+        if row is None or row["used_at"] is not None:
+            raise HTTPException(400, "This reset link is invalid or has already been used.")
+
+        expires = datetime.strptime(row["expires_at"], TIME_FORMAT).replace(tzinfo=timezone.utc)
+        if _now_utc() > expires:
+            raise HTTPException(400, "This reset link has expired. Request a new one.")
+
+        now_text = _now_utc().strftime(TIME_FORMAT)
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (hash_password(data.password), row["user_id"]),
+        )
+        conn.execute(
+            "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+            (now_text, row["user_id"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"message": "Password updated. You can now log in."}

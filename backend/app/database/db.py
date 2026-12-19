@@ -8,9 +8,9 @@ DB_PATH = Path(os.getenv("DB_PATH", Path(__file__).resolve().parents[2] / "safem
 
 
 def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
+    # timeout lets the monitoring thread and request handlers wait briefly for each other
+    conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
-    # Enforce foreign keys (SQLite leaves them off by default)
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
@@ -107,10 +107,47 @@ CREATE TABLE IF NOT EXISTS assistance_requests (
 
 CREATE INDEX IF NOT EXISTS idx_assistance_patient
 ON assistance_requests(patient_id, status);
+
+-- System settings, such as public registration on or off
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+INSERT OR IGNORE INTO app_settings (key, value) VALUES ('public_registration', '1');
+
+-- Password reset links (only a hash of each token is stored)
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- Activity samples taken every few seconds while monitoring runs
+CREATE TABLE IF NOT EXISTS activity_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL,
+    patient_id INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    posture TEXT,
+    activity TEXT,
+    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    seconds INTEGER NOT NULL DEFAULT 10,
+    FOREIGN KEY (session_id) REFERENCES monitoring_sessions(id) ON DELETE CASCADE,
+    FOREIGN KEY (patient_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_patient_time
+ON activity_logs(patient_id, recorded_at);
 """
 
 # Columns added after the first version. Older databases get them here.
 ADDED_COLUMNS = {
+    "users": {"is_active": "INTEGER NOT NULL DEFAULT 1"},
     "user_profiles": {"place_label": "TEXT"},
     "monitoring_sessions": {"place_label": "TEXT", "latitude": "REAL", "longitude": "REAL"},
     "assistance_requests": {"place_label": "TEXT", "latitude": "REAL", "longitude": "REAL"},
@@ -130,6 +167,28 @@ def init_db() -> None:
     try:
         conn.executescript(SCHEMA)
         _add_missing_columns(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_setting(key: str, default: str) -> str:
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+    finally:
+        conn.close()
+
+
+def set_setting(key: str, value: str) -> None:
+    conn = get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
         conn.commit()
     finally:
         conn.close()

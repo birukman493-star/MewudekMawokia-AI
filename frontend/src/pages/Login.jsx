@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth, ROLE_HOME } from '../context/AuthContext';
 import * as api from '../services/api';
 
@@ -54,6 +54,9 @@ export default function Login() {
         {location.state?.registered && (
           <p className="form-success">Account created. Logging you in…</p>
         )}
+        {location.state?.reset && (
+          <p className="form-success">Password updated. Log in with your new password.</p>
+        )}
 
         <form onSubmit={handleSubmit}>
           <div className="field">
@@ -78,6 +81,10 @@ export default function Login() {
             />
           </div>
 
+          <p className="auth-forgot">
+            <Link to="/forgot-password">Forgot password?</Link>
+          </p>
+
           {error && <p className="form-error">{error}</p>}
 
           <button className="btn btn-primary btn-block" type="submit" disabled={submitting}>
@@ -86,7 +93,7 @@ export default function Login() {
         </form>
 
         <p className="auth-switch">
-          New here? <a href="/register">Create an account</a>
+          New here? <Link to="/register">Create an account</Link>
         </p>
       </div>
     </div>

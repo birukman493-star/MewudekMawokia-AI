@@ -1,34 +1,43 @@
+/* =====================================
+   SafeMotion AI colour theme: white and light blue
+   Light (default): white and light blue
+   Dark (body.dark): soft slate blue, not excessively deep
+   ===================================== */
+
 :root {
-  --bg: #050505;
-  --surface: rgba(255, 255, 255, 0.03);
-  --card: rgba(255, 255, 255, 0.02);
-  --border: rgba(255, 255, 255, 0.08);
-  --text: #fcfcfc;
-  --muted: #a1a1aa;
-  --primary: #3b82f6;
-  --primary-h: #60a5fa;
-  --accent: #8b5cf6;
-  --glow: rgba(59, 130, 246, 0.25);
-  --navbar-bg: rgba(5, 5, 5, 0.85);
+  --bg: #f4f9ff;
+  --surface: rgba(14, 165, 233, 0.06);
+  --card: #ffffff;
+  --border: rgba(14, 116, 144, 0.14);
+  --text: #0c2233;
+  --muted: #5b7083;
+  --primary: #0ea5e9;
+  --primary-h: #0284c7;
+  --accent: #38bdf8;
+  --glow: rgba(14, 165, 233, 0.25);
+  --navbar-bg: rgba(255, 255, 255, 0.9);
   --ok: #22c55e;
-  --alert: #ff5f57;
-  --cyan: #38bdf8;
-  color-scheme: dark;
+  --alert: #ef4444;
+  --cyan: #0284c7;
+  color-scheme: light;
 }
 
-body.light {
-  --bg: #f8fafc;
-  --surface: rgba(15, 23, 42, 0.03);
-  --card: rgba(255, 255, 255, 0.85);
-  --border: rgba(15, 23, 42, 0.1);
-  --text: #0f172a;
-  --muted: #64748b;
-  --primary: #2563eb;
-  --primary-h: #1d4ed8;
-  --accent: #7c3aed;
-  --glow: rgba(37, 99, 235, 0.2);
-  --navbar-bg: rgba(248, 250, 252, 0.9);
-  color-scheme: light;
+body.dark {
+  --bg: #132238;
+  --surface: rgba(56, 189, 248, 0.06);
+  --card: rgba(255, 255, 255, 0.05);
+  --border: rgba(125, 211, 252, 0.16);
+  --text: #e6f4ff;
+  --muted: #9fb4c8;
+  --primary: #38bdf8;
+  --primary-h: #7dd3fc;
+  --accent: #0ea5e9;
+  --glow: rgba(56, 189, 248, 0.25);
+  --navbar-bg: rgba(19, 34, 56, 0.88);
+  --ok: #4ade80;
+  --alert: #ff6b6b;
+  --cyan: #7dd3fc;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -38,7 +47,7 @@ body {
   color: var(--text);
   font-family: Inter, sans-serif;
   min-height: 100vh;
-  transition: background 0.3s;
+  transition: background 0.3s, color 0.3s;
 }
 
 h1, h2, h3 { font-family: Outfit, sans-serif; }

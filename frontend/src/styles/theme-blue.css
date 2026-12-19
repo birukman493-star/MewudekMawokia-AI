@@ -1,0 +1,69 @@
+/* =====================================
+   Light blue overrides (loaded last)
+   ===================================== */
+
+.eyebrow,
+.pt .eyebrow,
+.cg .eyebrow,
+.ad .eyebrow,
+.pt .eyebrow,
+.adm .eyebrow {
+  color: var(--primary-h);
+}
+
+.pub-feed-skel {
+  border-color: #38bdf8;
+  box-shadow: 0 0 24px rgba(56, 189, 248, 0.35);
+}
+
+.pose-aura {
+  background:
+    radial-gradient(circle, rgba(56, 189, 248, 0.28), transparent 62%),
+    radial-gradient(circle at 70% 75%, rgba(14, 165, 233, 0.16), transparent 60%);
+}
+
+.pose-ring-dash { border-color: rgba(56, 189, 248, 0.35); }
+
+.pose-ring-outer {
+  border-top-color: #38bdf8;
+  border-right-color: #38bdf8;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.7));
+}
+
+.pose-ring-inner {
+  border-bottom-color: #0ea5e9;
+  border-left-color: #0ea5e9;
+  filter: drop-shadow(0 0 8px rgba(14, 165, 233, 0.7));
+}
+
+.pose-floor { background: radial-gradient(ellipse, rgba(56, 189, 248, 0.55), transparent 70%); }
+.pose-scan { background: linear-gradient(180deg, transparent, rgba(56, 189, 248, 0.18), transparent); }
+
+.pose-seg,
+.pose-head,
+.pose-foot { stroke: #bae6fd; }
+
+.pose-torso-shape {
+  fill: rgba(56, 189, 248, 0.12);
+  stroke: #bae6fd;
+}
+
+.pose-joint { fill: #e0f2fe; }
+.pose-hand { fill: #bae6fd; }
+
+.pose-particles span {
+  background: #bae6fd;
+  box-shadow: 0 0 8px #38bdf8;
+}
+
+.pose-card { border-color: rgba(56, 189, 248, 0.35); }
+.pose-card-value,
+.pose-ok,
+.pose-latency { color: #38bdf8; }
+.pose-live-dot { background: #38bdf8; }
+.pose-arrow-bar { background: linear-gradient(90deg, #38bdf8, #7dd3fc); }
+.pose-chev {
+  border-top-color: #38bdf8;
+  border-right-color: #38bdf8;
+}
+.pose-dots span.on { background: #38bdf8; }

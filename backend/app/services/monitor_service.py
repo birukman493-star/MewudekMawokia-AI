@@ -22,6 +22,12 @@ PREVIEW_WIDTH = 640
 PREVIEW_QUALITY = 75
 DRAW_VISIBILITY = 0.3
 
+# Resting and sleeping estimates (heuristic; tune after testing with your camera)
+LYING_ANGLE = 55.0          # body angle in degrees at or above this means lying down
+SLEEP_AFTER_SECONDS = 120   # lying still this long is recorded as Sleeping
+REST_AFTER_SECONDS = 300    # sitting still this long is recorded as Resting
+ACTIVITY_LOG_SECONDS = 10   # one activity record every 10 seconds
+
 # Body connections drawn on the camera view
 POSE_CONNECTIONS = [
     (0, 1), (1, 2), (2, 3), (3, 7),
@@ -63,6 +69,7 @@ def _idle_status():
         "body_angle": 0.0,
         "baseline_drop": 0.0,
         "detection_status": "Idle",
+        "rest_state": "Absent",
         "error": None,
         "updated_at": None,
     }
@@ -76,6 +83,56 @@ def _fall_fields(fall):
         "baseline_drop": fall["baseline_drop"],
         "detection_status": fall["detection_status"],
     }
+
+
+class _RestTracker:
+    """Remembers how long the person has been lying or sitting still."""
+
+    def __init__(self):
+        self.lying_since = None
+        self.sitting_since = None
+
+    def reset(self):
+        self.lying_since = None
+        self.sitting_since = None
+
+
+def classify_state(status, now, tracker):
+    if not status.get("human_detected"):
+        tracker.reset()
+        return "Absent"
+
+    if status.get("fall_state", "Normal") != "Normal":
+        tracker.reset()
+        return "Fall"
+
+    if status.get("activity") in ("Walking", "Walking in Place"):
+        tracker.reset()
+        return "Walking"
+
+    if status.get("body_angle", 0.0) >= LYING_ANGLE:
+        tracker.sitting_since = None
+        if tracker.lying_since is None:
+            tracker.lying_since = now
+        if now - tracker.lying_since >= SLEEP_AFTER_SECONDS:
+            return "Sleeping"
+        return "Lying"
+
+    tracker.lying_since = None
+
+    if status.get("posture") == "Sitting":
+        if tracker.sitting_since is None:
+            tracker.sitting_since = now
+        if now - tracker.sitting_since >= REST_AFTER_SECONDS:
+            return "Resting"
+        return "Sitting"
+
+    tracker.sitting_since = None
+
+    if status.get("posture") == "Standing":
+        return "Standing"
+
+    return "Other"
 
 
 class MonitorService:
@@ -203,6 +260,8 @@ class MonitorService:
     def _run(self, session_id, patient_id, stop_event, camera, detector, analyzer):
 
         last_fall_state = "Normal"
+        tracker = _RestTracker()
+        last_log = 0.0
 
         try:
             while not stop_event.is_set():
@@ -220,17 +279,30 @@ class MonitorService:
                 worlds = detection.get("pose_world_landmarks") or []
 
                 status = self._analyze(people, worlds, analyzer)
+
+                now = time.monotonic()
+                state = classify_state(status, now, tracker)
+
                 status.update(
                     running=True,
                     patient_id=patient_id,
                     session_id=session_id,
                     error=None,
                     updated_at=_now(),
+                    rest_state=state,
                 )
 
                 # Build the camera view only while a patient page is watching
                 if self._preview_enabled:
                     self._store_preview(frame, people)
+
+                # Save an activity sample every few seconds
+                if now - last_log >= ACTIVITY_LOG_SECONDS:
+                    last_log = now
+                    self._log_activity(
+                        session_id, patient_id, state,
+                        status["posture"], status["activity"],
+                    )
 
                 # Save only when a fall is confirmed for the first time
                 if (
@@ -256,6 +328,7 @@ class MonitorService:
                 running=False,
                 human_detected=False,
                 detection_status="Stopped",
+                rest_state="Absent",
                 updated_at=_now(),
             )
 
@@ -339,6 +412,21 @@ class MonitorService:
     # =====================================
     # DATABASE WRITES
     # =====================================
+
+    def _log_activity(self, session_id, patient_id, state, posture, activity):
+        conn = get_connection()
+        try:
+            conn.execute(
+                "INSERT INTO activity_logs "
+                "(session_id, patient_id, state, posture, activity, seconds) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (session_id, patient_id, state, posture, activity, ACTIVITY_LOG_SECONDS),
+            )
+            conn.commit()
+        except Exception as error:
+            self._update(error=f"Could not save activity: {error}")
+        finally:
+            conn.close()
 
     def _save_fall_event(self, session_id, patient_id, status):
 
