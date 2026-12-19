@@ -31,7 +31,8 @@ export const getMe = () => request('/auth/me');
 export const getDashboard = (role) => request(`/${role}/dashboard`);
 
 // Patient
-export const startMonitoring = () => request('/monitor/start', { method: 'POST' });
+export const startMonitoring = (position) =>
+  request('/monitor/start', { method: 'POST', body: position || {} });
 export const stopMonitoring = () => request('/monitor/stop', { method: 'POST' });
 export const getMyFalls = () => request('/patient/falls');
 
@@ -55,3 +56,20 @@ export const createAssignment = (caregiverId, patientId) =>
     method: 'POST',
     body: { caregiver_id: caregiverId, patient_id: patientId },
   });
+  // Profile
+export const getProfile = () => request('/profile');
+export const savePhone = (phone) =>
+  request('/profile/phone', { method: 'PUT', body: { phone } });
+
+// Patient: caregiver contact and assistance
+export const getMyCaregivers = () => request('/patient/caregivers');
+export const requestAssistance = (position) =>
+  request('/patient/assistance-requests', { method: 'POST', body: position || {} });
+export const getLatestAssistance = () =>
+  request('/patient/assistance-requests/latest');
+
+// Caregiver: patient contacts and assistance
+export const getCaregiverContacts = () => request('/caregiver/contacts');
+export const getOpenAssistance = () => request('/caregiver/assistance-requests');
+export const acknowledgeAssistance = (requestId) =>
+  request(`/caregiver/assistance-requests/${requestId}/acknowledge`, { method: 'POST' });

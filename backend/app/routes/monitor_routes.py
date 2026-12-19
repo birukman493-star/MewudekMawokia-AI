@@ -16,6 +16,20 @@ class AssignIn(BaseModel):
     patient_id: int
 
 
+class StartIn(BaseModel):
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+
+
+def clean_location(data: Optional[StartIn]):
+    """Return (latitude, longitude) if both are valid, otherwise (None, None)."""
+    if data is None or data.latitude is None or data.longitude is None:
+        return None, None
+    if not (-90 <= data.latitude <= 90 and -180 <= data.longitude <= 180):
+        return None, None
+    return data.latitude, data.longitude
+
+
 def caregiver_is_assigned(conn, caregiver_id: int, patient_id: int) -> bool:
     row = conn.execute(
         "SELECT 1 FROM caregiver_assignments WHERE caregiver_id = ? AND patient_id = ?",
@@ -29,7 +43,10 @@ def caregiver_is_assigned(conn, caregiver_id: int, patient_id: int) -> bool:
 # =====================================
 
 @router.post("/monitor/start")
-def start_monitoring(user: dict = Depends(require_role("patient"))):
+def start_monitoring(
+    data: Optional[StartIn] = None,
+    user: dict = Depends(require_role("patient")),
+):
     try:
         session_id = monitor.start(patient_id=user["id"], started_by=user["id"])
     except RuntimeError as error:
@@ -37,6 +54,30 @@ def start_monitoring(user: dict = Depends(require_role("patient"))):
         # Only one patient may be monitored at a time
         code = 409 if "already running" in message else 503
         raise HTTPException(code, message)
+
+    latitude, longitude = clean_location(data)
+
+    # Save the place label and the browser's location with this session
+    conn = get_connection()
+    try:
+        profile = conn.execute(
+            "SELECT place_label FROM user_profiles WHERE user_id = ?",
+            (user["id"],),
+        ).fetchone()
+
+        conn.execute(
+            "UPDATE monitoring_sessions "
+            "SET place_label = ?, latitude = ?, longitude = ? WHERE id = ?",
+            (
+                profile["place_label"] if profile else None,
+                latitude,
+                longitude,
+                session_id,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
     return {"session_id": session_id, "message": "Monitoring started."}
 
@@ -105,9 +146,11 @@ def my_falls(user: dict = Depends(require_role("patient"))):
     conn = get_connection()
     try:
         rows = conn.execute(
-            "SELECT id, fall_type, detected_at, body_angle, baseline_drop, "
-            "acknowledged_at FROM fall_events "
-            "WHERE patient_id = ? ORDER BY detected_at DESC LIMIT 100",
+            "SELECT f.id, f.fall_type, f.detected_at, f.body_angle, f.baseline_drop, "
+            "f.acknowledged_at, s.place_label, s.latitude, s.longitude "
+            "FROM fall_events f "
+            "LEFT JOIN monitoring_sessions s ON s.id = f.session_id "
+            "WHERE f.patient_id = ? ORDER BY f.detected_at DESC LIMIT 100",
             (user["id"],),
         ).fetchall()
     finally:
@@ -142,9 +185,11 @@ def patient_falls(patient_id: int, user: dict = Depends(require_role("caregiver"
             raise HTTPException(403, "This patient is not assigned to you.")
 
         rows = conn.execute(
-            "SELECT id, fall_type, detected_at, body_angle, baseline_drop, "
-            "acknowledged_by, acknowledged_at FROM fall_events "
-            "WHERE patient_id = ? ORDER BY detected_at DESC LIMIT 100",
+            "SELECT f.id, f.fall_type, f.detected_at, f.body_angle, f.baseline_drop, "
+            "f.acknowledged_by, f.acknowledged_at, s.place_label, s.latitude, s.longitude "
+            "FROM fall_events f "
+            "LEFT JOIN monitoring_sessions s ON s.id = f.session_id "
+            "WHERE f.patient_id = ? ORDER BY f.detected_at DESC LIMIT 100",
             (patient_id,),
         ).fetchall()
     finally:

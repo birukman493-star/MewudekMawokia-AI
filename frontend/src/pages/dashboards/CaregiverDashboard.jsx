@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import * as api from '../../services/api';
+import useLiveMonitor from '../../hooks/useLiveMonitor';
+import useRepeatingAlarm, { isWithinAlarmWindow } from '../../hooks/useRepeatingAlarm';
+import { playAlertTone } from '../../utils/alertTone';
+import { locationText, mapLink } from '../../utils/location';
 import ThemeToggle from '../../components/ThemeToggle';
 
-const POLL_MS = 2000;
+const HISTORY_MS = 5000;
 const LANG_KEY = 'caregiver_voice_language';
 const LANGUAGES = ['Amharic', 'Afaan Oromo', 'English'];
 
@@ -31,49 +35,123 @@ function initials(name) {
     .join('');
 }
 
+// Calls the patient's saved number, or shows that none is saved
+function CallButton({ phone }) {
+  if (!phone) {
+    return (
+      <button className="btn btn-sm cg-danger" disabled title="No phone number saved">
+        No phone saved
+      </button>
+    );
+  }
+  return (
+    <a className="btn btn-sm cg-danger" href={`tel:${phone}`} title={phone}>
+      Call patient
+    </a>
+  );
+}
+
+// Shows time, place and coordinates, with a map link when coordinates exist
+function LocationLine({ time, place, latitude, longitude }) {
+  const hasMap = latitude != null && longitude != null;
+  return (
+    <p className="muted cg-small">
+      {formatTime(time)} · {locationText(place, latitude, longitude)}
+      {hasMap && (
+        <>
+          {' · '}
+          <a href={mapLink(latitude, longitude)} target="_blank" rel="noreferrer">
+            Open map
+          </a>
+        </>
+      )}
+    </p>
+  );
+}
+
+// One live card per patient. Each card opens its own feed.
+function PatientCard({ patient, lastFall }) {
+  const { status: live, connected } = useLiveMonitor(patient.id);
+  const running = Boolean(live?.running);
+  const alerting = live?.fall_state === 'Fall Detected';
+
+  return (
+    <section className="glass cg-card">
+      <div className="cg-patient-head">
+        <div className="cg-avatar">{initials(patient.full_name)}</div>
+        <div>
+          <b>{patient.full_name}</b>
+          <p className="muted cg-small">{patient.email}</p>
+        </div>
+      </div>
+
+      <span className="pill">
+        <span className={`dot ${alerting ? 'alert' : connected ? '' : 'off'}`} />
+        {alerting ? 'Fall alert' : running ? 'Monitoring' : 'Not monitoring'}
+      </span>
+
+      <div className="cg-row">
+        <span>Posture</span>
+        <span>{running ? live.posture : '—'}</span>
+      </div>
+      <div className="cg-row">
+        <span>Activity</span>
+        <span className="muted">{running ? live.activity : '—'}</span>
+      </div>
+      <div className="cg-row">
+        <span>Last fall</span>
+        <span className="muted">{lastFall ? formatTime(lastFall.detected_at) : 'None'}</span>
+      </div>
+    </section>
+  );
+}
+
 export default function CaregiverDashboard() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
   const [patients, setPatients] = useState([]);
-  const [statuses, setStatuses] = useState({});   // patient id -> live status
-  const [falls, setFalls] = useState([]);         // all falls, newest first
+  const [falls, setFalls] = useState([]);
+  const [requests, setRequests] = useState([]);
+  const [phones, setPhones] = useState({});
   const [filter, setFilter] = useState('all');
   const [error, setError] = useState('');
-  const [note, setNote] = useState('');
+  const [phone, setPhone] = useState('');
+  const [phoneMsg, setPhoneMsg] = useState('');
   const [language, setLanguage] = useState(
     () => localStorage.getItem(LANG_KEY) || 'Amharic'
   );
 
-  const refresh = useCallback(async () => {
-    try {
-      const list = await api.getAssignedPatients();
+  // Last count of open requests, so a new request plays the tone once
+  const seenRequests = useRef(null);
 
-      const [statusList, fallLists] = await Promise.all([
-        Promise.all(list.map((p) => api.getMonitorStatus(p.id).catch(() => null))),
-        Promise.all(
-          list.map((p) =>
-            api
-              .getPatientFalls(p.id)
-              .then((rows) =>
-                rows.map((row) => ({
-                  ...row,
-                  patient_id: p.id,
-                  patient_name: p.full_name,
-                }))
-              )
-              .catch(() => [])
-          )
-        ),
+  const loadData = useCallback(async () => {
+    try {
+      const [list, openRequests, contacts] = await Promise.all([
+        api.getAssignedPatients(),
+        api.getOpenAssistance(),
+        api.getCaregiverContacts(),
       ]);
 
+      const fallLists = await Promise.all(
+        list.map((p) =>
+          api
+            .getPatientFalls(p.id)
+            .then((rows) =>
+              rows.map((row) => ({
+                ...row,
+                patient_id: p.id,
+                patient_name: p.full_name,
+              }))
+            )
+            .catch(() => [])
+        )
+      );
+
       setPatients(list);
-      setStatuses(
-        Object.fromEntries(list.map((p, i) => [p.id, statusList[i]]))
-      );
-      setFalls(
-        fallLists.flat().sort((a, b) => b.detected_at.localeCompare(a.detected_at))
-      );
+      setFalls(fallLists.flat().sort((a, b) => b.detected_at.localeCompare(a.detected_at)));
+      setRequests(openRequests);
+      setPhones(Object.fromEntries(contacts.map((c) => [c.id, c.phone])));
       setError('');
     } catch (err) {
       setError(err.message);
@@ -81,16 +159,37 @@ export default function CaregiverDashboard() {
   }, []);
 
   useEffect(() => {
-    refresh();
-    const timer = setInterval(refresh, POLL_MS);
+    loadData();
+    const timer = setInterval(loadData, HISTORY_MS);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [loadData]);
 
-  // Newest fall that nobody has acknowledged yet
+  // Load the caregiver's own phone number once
+  useEffect(() => {
+    api.getProfile()
+      .then((me) => setPhone(me.phone || ''))
+      .catch(() => {});
+  }, []);
+
+  // Play the tone when a new assistance request arrives (not on first load)
+  useEffect(() => {
+    if (seenRequests.current !== null && requests.length > seenRequests.current) {
+      playAlertTone();
+    }
+    seenRequests.current = requests.length;
+  }, [requests]);
+
   const pendingFall = useMemo(
     () => falls.find((fall) => !fall.acknowledged_at) || null,
     [falls]
   );
+
+  // Ring until every recent fall and request is acknowledged
+  const alarmActive =
+    requests.some((r) => isWithinAlarmWindow(r.created_at)) ||
+    falls.some((f) => !f.acknowledged_at && isWithinAlarmWindow(f.detected_at));
+
+  useRepeatingAlarm(alarmActive);
 
   const visibleFalls = useMemo(
     () =>
@@ -103,13 +202,33 @@ export default function CaregiverDashboard() {
   const lastFallFor = (patientId) =>
     falls.find((fall) => fall.patient_id === patientId) || null;
 
-  const acknowledge = async (fallId) => {
-    setNote('');
+  const acknowledgeFall = async (fallId) => {
     try {
       await api.acknowledgeFall(fallId);
-      await refresh();
+      await loadData();
     } catch (err) {
       setError(err.message);
+    }
+  };
+
+  const acknowledgeRequest = async (requestId) => {
+    try {
+      await api.acknowledgeAssistance(requestId);
+      await loadData();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const savePhone = async (e) => {
+    e.preventDefault();
+    setPhoneMsg('');
+    try {
+      const saved = await api.savePhone(phone);
+      setPhone(saved.phone || '');
+      setPhoneMsg('Phone number saved.');
+    } catch (err) {
+      setPhoneMsg(err.message);
     }
   };
 
@@ -158,30 +277,27 @@ export default function CaregiverDashboard() {
 
         <div id="alerts">
           {pendingFall ? (
-            <div className="cg-alertbar">
+            <div className="cg-alertbar" role="alert">
               <div className="cg-alert-info">
                 <span className="dot alert" />
                 <div>
                   <b className="cg-alert-title">
                     Possible fall · {pendingFall.patient_name}
                   </b>
-                  <p className="muted cg-small">
-                    {pendingFall.fall_type} · Detected {formatTime(pendingFall.detected_at)}
-                  </p>
+                  <p className="muted cg-small">{pendingFall.fall_type}</p>
+                  <LocationLine
+                    time={pendingFall.detected_at}
+                    place={pendingFall.place_label}
+                    latitude={pendingFall.latitude}
+                    longitude={pendingFall.longitude}
+                  />
                 </div>
               </div>
               <div className="cg-actions">
-                <button
-                  className="btn btn-sm cg-danger"
-                  onClick={() =>
-                    setNote('Phone numbers are not stored yet, so calls cannot be placed from here.')
-                  }
-                >
-                  Call patient
-                </button>
+                <CallButton phone={phones[pendingFall.patient_id]} />
                 <button
                   className="btn btn-sm btn-primary"
-                  onClick={() => acknowledge(pendingFall.id)}
+                  onClick={() => acknowledgeFall(pendingFall.id)}
                 >
                   Acknowledge
                 </button>
@@ -195,46 +311,40 @@ export default function CaregiverDashboard() {
               </div>
             </div>
           )}
-          {note && <p className="muted cg-small cg-note">{note}</p>}
+
+          {requests.length > 0 && (
+            <section className="glass cg-assist" role="alert">
+              <h3 style={{ marginBottom: 6 }}>Assistance requested</h3>
+              {requests.map((r) => (
+                <div className="cg-event" key={r.id}>
+                  <div>
+                    <span>{r.patient_name} asked for help</span>
+                    <LocationLine
+                      time={r.created_at}
+                      place={r.place_label}
+                      latitude={r.latitude}
+                      longitude={r.longitude}
+                    />
+                  </div>
+                  <div className="cg-event-right">
+                    <CallButton phone={r.patient_phone} />
+                    <button
+                      className="btn btn-sm btn-primary"
+                      onClick={() => acknowledgeRequest(r.id)}
+                    >
+                      Acknowledge
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
         </div>
 
         <div className="cg-grid3" id="patients">
-          {patients.map((p) => {
-            const live = statuses[p.id];
-            const running = Boolean(live?.running);
-            const alerting = live?.fall_state === 'Fall Detected';
-            const last = lastFallFor(p.id);
-
-            return (
-              <section className="glass cg-card" key={p.id}>
-                <div className="cg-patient-head">
-                  <div className="cg-avatar">{initials(p.full_name)}</div>
-                  <div>
-                    <b>{p.full_name}</b>
-                    <p className="muted cg-small">{p.email}</p>
-                  </div>
-                </div>
-
-                <span className="pill">
-                  <span className={`dot ${alerting ? 'alert' : ''}`} />
-                  {alerting ? 'Fall alert' : running ? 'Monitoring' : 'Not monitoring'}
-                </span>
-
-                <div className="cg-row">
-                  <span>Posture</span>
-                  <span>{running ? live.posture : '—'}</span>
-                </div>
-                <div className="cg-row">
-                  <span>Activity</span>
-                  <span className="muted">{running ? live.activity : '—'}</span>
-                </div>
-                <div className="cg-row">
-                  <span>Last fall</span>
-                  <span className="muted">{last ? formatTime(last.detected_at) : 'None'}</span>
-                </div>
-              </section>
-            );
-          })}
+          {patients.map((p) => (
+            <PatientCard key={p.id} patient={p} lastFall={lastFallFor(p.id)} />
+          ))}
 
           {patients.length === 0 && (
             <p className="muted">No patients assigned yet. Ask an admin to assign you.</p>
@@ -265,14 +375,19 @@ export default function CaregiverDashboard() {
               <div className="cg-event" key={fall.id}>
                 <div>
                   <span>{fall.patient_name} · {fall.fall_type}</span>
-                  <p className="muted cg-small">{formatTime(fall.detected_at)}</p>
+                  <LocationLine
+                    time={fall.detected_at}
+                    place={fall.place_label}
+                    latitude={fall.latitude}
+                    longitude={fall.longitude}
+                  />
                 </div>
                 <div className="cg-event-right">
                   <span className={`tag2 ${fall.acknowledged_at ? 't-ok' : 't-fall'}`}>
                     {fall.acknowledged_at ? 'Seen' : 'Fall'}
                   </span>
                   {!fall.acknowledged_at && (
-                    <button className="btn btn-sm" onClick={() => acknowledge(fall.id)}>
+                    <button className="btn btn-sm" onClick={() => acknowledgeFall(fall.id)}>
                       Acknowledge
                     </button>
                   )}
@@ -306,6 +421,7 @@ export default function CaregiverDashboard() {
 
             <section className="glass" id="profile">
               <h3 style={{ marginBottom: 10 }}>Profile</h3>
+
               <div className="cg-row">
                 <span>Name</span>
                 <span>{user.full_name}</span>
@@ -314,6 +430,22 @@ export default function CaregiverDashboard() {
                 <span>Email</span>
                 <span className="muted">{user.email}</span>
               </div>
+
+              <form onSubmit={savePhone} style={{ marginTop: 16 }}>
+                <div className="field">
+                  <label htmlFor="cg-phone">Your phone number</label>
+                  <input
+                    id="cg-phone"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+251 911 234 567"
+                  />
+                </div>
+                <button className="btn btn-sm btn-primary" type="submit">Save phone</button>
+                {phoneMsg && (
+                  <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>{phoneMsg}</p>
+                )}
+              </form>
             </section>
           </div>
         </div>

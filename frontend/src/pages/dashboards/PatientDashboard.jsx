@@ -2,9 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import * as api from '../../services/api';
+import useLiveMonitor from '../../hooks/useLiveMonitor';
+import useRepeatingAlarm, { isWithinAlarmWindow } from '../../hooks/useRepeatingAlarm';
+import { playAlertTone } from '../../utils/alertTone';
+import { getCurrentPosition } from '../../utils/location';
 import ThemeToggle from '../../components/ThemeToggle';
 
-const POLL_MS = 2000;
+const HISTORY_MS = 5000;
 const LANG_KEY = 'patient_language';
 const LANGUAGES = ['Amharic', 'Afaan Oromo', 'English'];
 
@@ -19,39 +23,72 @@ export default function PatientDashboard() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
-  const [status, setStatus] = useState(null);
+  const { status: live, connected, fallEvent, error: liveError } = useLiveMonitor();
+
   const [falls, setFalls] = useState([]);
+  const [assistance, setAssistance] = useState(null);
+  const [caregivers, setCaregivers] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [assistBusy, setAssistBusy] = useState(false);
   const [error, setError] = useState('');
-  const [helpNote, setHelpNote] = useState('');
   const [language, setLanguage] = useState(
     () => localStorage.getItem(LANG_KEY) || 'Amharic'
   );
+  const [phone, setPhone] = useState('');
+  const [phoneMsg, setPhoneMsg] = useState('');
+  const [place, setPlace] = useState('');
+  const [placeMsg, setPlaceMsg] = useState('');
 
-  const refresh = useCallback(async () => {
+  const loadAll = useCallback(async () => {
     try {
-      const [liveStatus, history] = await Promise.all([
-        api.getMonitorStatus(),
+      const [history, latest, team] = await Promise.all([
         api.getMyFalls(),
+        api.getLatestAssistance(),
+        api.getMyCaregivers(),
       ]);
-      setStatus(liveStatus);
       setFalls(history);
+      setAssistance(latest);
+      setCaregivers(team);
     } catch (err) {
       setError(err.message);
     }
   }, []);
 
   useEffect(() => {
-    refresh();
-    const timer = setInterval(refresh, POLL_MS);
+    loadAll();
+    const timer = setInterval(loadAll, HISTORY_MS);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [loadAll]);
 
-  const running = Boolean(status?.running);
-  const fallActive = status?.fall_state === 'Fall Detected';
+  // Load the saved phone and place once, so typing isn't overwritten
+  useEffect(() => {
+    api.getProfile()
+      .then((me) => {
+        setPhone(me.phone || '');
+        setPlace(me.place_label || '');
+      })
+      .catch(() => {});
+  }, []);
+
+  // Refresh history and play the alert as soon as a fall is confirmed
+  useEffect(() => {
+    if (fallEvent) {
+      loadAll();
+      playAlertTone();
+    }
+  }, [fallEvent, loadAll]);
+
+  const running = Boolean(live?.running);
+  const fallActive = live?.fall_state === 'Fall Detected';
+  const waiting = assistance?.status === 'open';
+
+  // Ring while a fall is active, or until the caregiver acknowledges a recent one
+  useRepeatingAlarm(
+    fallActive || falls.some((f) => !f.acknowledged_at && isWithinAlarmWindow(f.detected_at))
+  );
 
   const subtitle = running
-    ? `Posture: ${status.posture} · Activity: ${status.activity}`
+    ? `Posture: ${live.posture} · Activity: ${live.activity}`
     : 'Camera is off';
 
   const toggleMonitoring = async () => {
@@ -61,24 +98,55 @@ export default function PatientDashboard() {
       if (running) {
         await api.stopMonitoring();
       } else {
-        await api.startMonitoring();
+        // Ask for location only when starting, so it is saved with this session
+        await api.startMonitoring(await getCurrentPosition());
       }
-      await refresh();
     } catch (err) {
       setError(err.message);
-      await refresh();
     } finally {
       setBusy(false);
+    }
+  };
+
+  const requestHelp = async () => {
+    setAssistBusy(true);
+    setError('');
+    try {
+      setAssistance(await api.requestAssistance(await getCurrentPosition()));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAssistBusy(false);
+    }
+  };
+
+  const savePhone = async (e) => {
+    e.preventDefault();
+    setPhoneMsg('');
+    try {
+      const saved = await api.savePhone(phone);
+      setPhone(saved.phone || '');
+      setPhoneMsg('Phone number saved.');
+    } catch (err) {
+      setPhoneMsg(err.message);
+    }
+  };
+
+  const savePlace = async (e) => {
+    e.preventDefault();
+    setPlaceMsg('');
+    try {
+      const saved = await api.savePlace(place);
+      setPlace(saved.place_label || '');
+      setPlaceMsg('Place saved.');
+    } catch (err) {
+      setPlaceMsg(err.message);
     }
   };
 
   const changeLanguage = (e) => {
     setLanguage(e.target.value);
     localStorage.setItem(LANG_KEY, e.target.value);
-  };
-
-  const requestHelp = () => {
-    setHelpNote('Caregiver notifications are not connected yet.');
   };
 
   const handleLogout = () => {
@@ -107,11 +175,17 @@ export default function PatientDashboard() {
             <p className="eyebrow">Patient</p>
             <h2 className="pt-title">Hello, {firstName}</h2>
           </div>
-          <ThemeToggle />
+          <div className="pt-top-right">
+            <span className="pill">
+              <span className={`dot ${connected ? '' : 'off'}`} />
+              {connected ? 'Live' : 'Offline'}
+            </span>
+            <ThemeToggle />
+          </div>
         </div>
 
         {fallActive && (
-          <div className="pt-alert">
+          <div className="pt-alert" role="alert">
             <div>
               <strong className="pt-alert-title">A fall was detected.</strong>
               <p className="muted">Please check on yourself. If you need help, contact your caregiver.</p>
@@ -119,7 +193,9 @@ export default function PatientDashboard() {
           </div>
         )}
 
-        {error && <p className="form-error">{error}</p>}
+        {(error || liveError) && (
+          <p className="form-error">{error || liveError}</p>
+        )}
 
         <div className="pt-grid2">
           <section className="glass pt-monitor">
@@ -141,8 +217,8 @@ export default function PatientDashboard() {
               Video is processed on this device.
             </p>
 
-            {status?.error && (
-              <p className="form-error" style={{ marginTop: 12 }}>{status.error}</p>
+            {live?.error && (
+              <p className="form-error" style={{ marginTop: 12 }}>{live.error}</p>
             )}
           </section>
 
@@ -157,14 +233,44 @@ export default function PatientDashboard() {
             <section className="glass" style={{ borderColor: 'rgba(34, 197, 94, 0.4)' }}>
               <h3 style={{ marginBottom: 6 }}>Need help?</h3>
               <p className="muted" style={{ fontSize: 14, marginBottom: 16 }}>
-                Send a request to your caregiver.
+                Send a request to your caregiver. Your place and location are included.
               </p>
-              <button className="btn btn-primary pt-block" onClick={requestHelp}>
-                Request caregiver assistance
+              <button
+                className="btn btn-primary pt-block"
+                onClick={requestHelp}
+                disabled={assistBusy || waiting || caregivers.length === 0}
+              >
+                {waiting ? 'Request sent · waiting for caregiver' : 'Request caregiver assistance'}
               </button>
-              {helpNote && (
-                <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>{helpNote}</p>
+
+              {caregivers.length === 0 && (
+                <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>
+                  No caregiver is assigned to you yet.
+                </p>
               )}
+
+              {assistance?.status === 'acknowledged' && !waiting && (
+                <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>
+                  Your caregiver responded to your last request.
+                </p>
+              )}
+            </section>
+
+            <section className="glass">
+              <h3 style={{ marginBottom: 6 }}>Your caregiver</h3>
+              {caregivers.length === 0 && (
+                <p className="muted" style={{ fontSize: 14 }}>Not assigned yet.</p>
+              )}
+              {caregivers.map((c) => (
+                <div className="pt-row" key={c.id}>
+                  <span>{c.full_name}</span>
+                  {c.phone ? (
+                    <a className="pt-call" href={`tel:${c.phone}`}>{c.phone}</a>
+                  ) : (
+                    <span className="muted">No phone saved</span>
+                  )}
+                </div>
+              ))}
             </section>
           </div>
         </div>
@@ -179,7 +285,8 @@ export default function PatientDashboard() {
           {falls.map((fall) => (
             <div className="pt-event" key={fall.id}>
               <span>
-                {formatTime(fall.detected_at)} · {fall.fall_type} ·{' '}
+                {formatTime(fall.detected_at)} · {fall.fall_type}
+                {fall.place_label ? ` · ${fall.place_label}` : ''} ·{' '}
                 {fall.acknowledged_at ? 'Seen by caregiver' : 'Not yet seen'}
               </span>
               <span className="tag2 t-fall">Fall</span>
@@ -190,7 +297,43 @@ export default function PatientDashboard() {
         <section className="glass" id="profile" style={{ marginTop: 24, maxWidth: 520 }}>
           <h3 style={{ marginBottom: 14 }}>Profile &amp; language</h3>
 
-          <div className="field">
+          <form onSubmit={savePlace}>
+            <div className="field">
+              <label htmlFor="my-place">Where the camera is (for example: Home · Bedroom)</label>
+              <input
+                id="my-place"
+                value={place}
+                onChange={(e) => setPlace(e.target.value)}
+                placeholder="Home · Bedroom"
+              />
+            </div>
+            <button className="btn btn-sm btn-primary" type="submit">Save place</button>
+            {placeMsg && (
+              <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>{placeMsg}</p>
+            )}
+            <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>
+              Your location is shared only when you press Start monitoring or Request help,
+              and only with your assigned caregivers.
+            </p>
+          </form>
+
+          <form onSubmit={savePhone} style={{ marginTop: 20 }}>
+            <div className="field">
+              <label htmlFor="my-phone">Your phone number (shown to your caregiver)</label>
+              <input
+                id="my-phone"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+251 911 234 567"
+              />
+            </div>
+            <button className="btn btn-sm btn-primary" type="submit">Save phone</button>
+            {phoneMsg && (
+              <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>{phoneMsg}</p>
+            )}
+          </form>
+
+          <div className="field" style={{ marginTop: 20 }}>
             <label htmlFor="display-language">Display language</label>
             <select id="display-language" value={language} onChange={changeLanguage}>
               {LANGUAGES.map((lang) => (

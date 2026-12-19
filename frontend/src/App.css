@@ -1197,3 +1197,19 @@ input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 4px 
 @media (max-width: 600px) {
   .pub { padding-left: 5%; padding-right: 5%; }
 }
+
+/* =====================================
+   Assistance requests and phone links
+   ===================================== */
+
+.cg-assist {
+  margin-bottom: 24px;
+  border-color: rgba(255, 95, 87, 0.4);
+}
+
+.pt-call {
+  color: var(--primary-h);
+  font-weight: 600;
+  text-decoration: none;
+}
+.pt-call:hover { text-decoration: underline; }
