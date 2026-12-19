@@ -3,17 +3,16 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import * as api from '../../services/api';
 import useLiveMonitor from '../../hooks/useLiveMonitor';
+import useCameraStream from '../../hooks/useCameraStream';
 import useRepeatingAlarm, { isWithinAlarmWindow } from '../../hooks/useRepeatingAlarm';
-import useVoiceAlert from '../../hooks/useVoiceAlert';
 import { playAlertTone } from '../../utils/alertTone';
-import { speakAlert, voiceNote } from '../../utils/voiceAlert';
 import { getCurrentPosition } from '../../utils/location';
 import ThemeToggle from '../../components/ThemeToggle';
 import AlertBanner from '../../components/AlertBanner';
 
 const HISTORY_MS = 5000;
 const LANG_KEY = 'patient_language';
-const SPEAK_KEY = 'patient_speak_alerts';
+const SILENCED_KEY = 'patient_silenced_fall_id';
 const LANGUAGES = ['Amharic', 'Afaan Oromo', 'English'];
 
 // The database stores times in UTC without a timezone marker
@@ -29,6 +28,10 @@ export default function PatientDashboard() {
 
   const { status: live, connected, fallEvent, error: liveError } = useLiveMonitor();
 
+  // Live camera view (selfie style, with skeleton). Runs only while monitoring.
+  const running = Boolean(live?.running);
+  const camera = useCameraStream(running);
+
   const [falls, setFalls] = useState([]);
   const [assistance, setAssistance] = useState(null);
   const [caregivers, setCaregivers] = useState([]);
@@ -38,12 +41,13 @@ export default function PatientDashboard() {
   const [language, setLanguage] = useState(
     () => localStorage.getItem(LANG_KEY) || 'Amharic'
   );
-  const [speakOn, setSpeakOn] = useState(() => localStorage.getItem(SPEAK_KEY) !== '0');
-  const [testNote, setTestNote] = useState('');
   const [phone, setPhone] = useState('');
   const [phoneMsg, setPhoneMsg] = useState('');
   const [place, setPlace] = useState('');
   const [placeMsg, setPlaceMsg] = useState('');
+
+  // The fall whose sound the patient silenced (remembered across refreshes)
+  const [silencedId, setSilencedId] = useState(() => localStorage.getItem(SILENCED_KEY));
 
   const loadAll = useCallback(async () => {
     try {
@@ -76,7 +80,7 @@ export default function PatientDashboard() {
       .catch(() => {});
   }, []);
 
-  // Refresh history and play the tone as soon as a fall is confirmed
+  // A new confirmed fall: refresh history and play the tone once
   useEffect(() => {
     if (fallEvent) {
       loadAll();
@@ -84,22 +88,36 @@ export default function PatientDashboard() {
     }
   }, [fallEvent, loadAll]);
 
-  const running = Boolean(live?.running);
   const fallActive = live?.fall_state === 'Fall Detected';
   const waiting = assistance?.status === 'open';
 
-  // Ring and show the alert while a fall is active, or until the caregiver acknowledges a recent one
-  const fallAlarm =
-    fallActive || falls.some((f) => !f.acknowledged_at && isWithinAlarmWindow(f.detected_at));
+  // The newest fall the caregiver has not acknowledged yet (within 24 hours).
+  // The alert stays until the caregiver acknowledges it, not until the live status resets.
+  const activeFall =
+    falls.find((f) => !f.acknowledged_at && isWithinAlarmWindow(f.detected_at)) || null;
 
-  useRepeatingAlarm(fallAlarm);
+  const alertOn = Boolean(activeFall) || fallActive;
 
-  const voiceStatus = useVoiceAlert({
-    enabled: speakOn,
-    language,
-    kind: fallAlarm ? 'fall' : null,
-    name: user.full_name,
-  });
+  // Identify this alert so silencing applies only to this fall
+  const alertId = activeFall ? String(activeFall.id) : alertOn ? 'live' : null;
+  const silenced = alertId !== null && silencedId === alertId;
+
+  // Clear the saved silence once the alert has fully ended
+  useEffect(() => {
+    if (!alertOn) {
+      localStorage.removeItem(SILENCED_KEY);
+      setSilencedId(null);
+    }
+  }, [alertOn]);
+
+  // Repeating tone: runs while the alert is on and this fall is not silenced
+  useRepeatingAlarm(alertOn && !silenced);
+
+  const stopSound = () => {
+    if (!alertId) return;
+    localStorage.setItem(SILENCED_KEY, alertId);
+    setSilencedId(alertId);
+  };
 
   const subtitle = running
     ? `Posture: ${live.posture} · Activity: ${live.activity}`
@@ -163,18 +181,6 @@ export default function PatientDashboard() {
     localStorage.setItem(LANG_KEY, e.target.value);
   };
 
-  const toggleSpeak = () => {
-    const next = !speakOn;
-    setSpeakOn(next);
-    localStorage.setItem(SPEAK_KEY, next ? '1' : '0');
-  };
-
-    const testVoice = async () => {
-    setTestNote('Playing…');
-    const result = await speakAlert(language, 'fall', user.full_name);
-    setTestNote(voiceNote(result, language) || 'Playing a test alert.');
-  };
-
   const handleLogout = () => {
     logout();
     navigate('/login', { replace: true });
@@ -210,7 +216,22 @@ export default function PatientDashboard() {
           </div>
         </div>
 
-        <AlertBanner language={language} kind={fallAlarm ? 'fall' : null} name={user.full_name} />
+        <AlertBanner language={language} kind={alertOn ? 'fall' : null} name={user.full_name} />
+
+        {alertOn && (
+          <div className="pt-alert-actions">
+            <button
+              className="btn btn-sm"
+              onClick={stopSound}
+              disabled={silenced}
+            >
+              {silenced ? 'Alert sound stopped' : 'Stop alert sound'}
+            </button>
+            <span className="muted pt-alert-note">
+              The alert stays on screen until your caregiver acknowledges it.
+            </span>
+          </div>
+        )}
 
         {(error || liveError) && (
           <p className="form-error">{error || liveError}</p>
@@ -222,7 +243,36 @@ export default function PatientDashboard() {
             <h3 className="pt-status">{running ? 'Active' : 'Paused'}</h3>
             <p className="muted">{subtitle}</p>
 
-            <button className="pt-toggle" onClick={toggleMonitoring} disabled={busy}>
+            <div className="pt-cam">
+              {running ? (
+                <>
+                  {camera.frameUrl ? (
+                    <img
+                      className="pt-cam-img"
+                      src={camera.frameUrl}
+                      alt="Your camera view"
+                    />
+                  ) : (
+                    <span className="pt-cam-off">
+                      {camera.error || 'Connecting to camera…'}
+                    </span>
+                  )}
+                  <span className="pt-chip pt-chip-left">Mirror view</span>
+                  <span className="pt-chip pt-chip-right">
+                    <span className={`pt-chip-dot ${camera.connected ? '' : 'off'}`} />
+                    {camera.connected
+                      ? 'Camera on'
+                      : camera.error
+                        ? 'No video'
+                        : 'Connecting…'}
+                  </span>
+                </>
+              ) : (
+                <span className="pt-cam-off">Camera is off</span>
+              )}
+            </div>
+
+            <button className="pt-round" onClick={toggleMonitoring} disabled={busy}>
               {busy ? (
                 'Please wait…'
               ) : running ? (
@@ -232,7 +282,7 @@ export default function PatientDashboard() {
               )}
             </button>
 
-            <p className="muted" style={{ fontSize: 13 }}>
+            <p className="muted" style={{ fontSize: 13, marginTop: 14 }}>
               Video is processed on this device.
             </p>
 
@@ -353,29 +403,12 @@ export default function PatientDashboard() {
           </form>
 
           <div className="field" style={{ marginTop: 20 }}>
-            <label htmlFor="display-language">Display and voice language</label>
+            <label htmlFor="display-language">Display language</label>
             <select id="display-language" value={language} onChange={changeLanguage}>
               {LANGUAGES.map((lang) => (
                 <option key={lang} value={lang}>{lang}</option>
               ))}
             </select>
-          </div>
-
-          <div className="pt-row">
-            <span>Speak alerts aloud</span>
-            <button className="pill pill-btn" onClick={toggleSpeak}>
-              <span className={`dot ${speakOn ? '' : 'off'}`} />
-              {speakOn ? 'On' : 'Off'}
-            </button>
-          </div>
-
-          {speakOn && voiceStatus && (
-            <p className="muted" style={{ fontSize: 13, marginTop: 8 }}>{voiceStatus}</p>
-          )}
-
-          <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <button className="btn btn-sm" onClick={testVoice}>Test voice</button>
-            {testNote && <span className="muted" style={{ fontSize: 13 }}>{testNote}</span>}
           </div>
 
           <div className="pt-row" style={{ borderBottom: 0 }}>

@@ -1,8 +1,10 @@
+import sqlite3
+import time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
-import sqlite3
 
 from app.database.db import get_connection
 from app.routes.auth_routes import get_current_user, require_role
@@ -19,6 +21,10 @@ class AssignIn(BaseModel):
 class StartIn(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+
+
+class PreviewIn(BaseModel):
+    enabled: bool
 
 
 def clean_location(data: Optional[StartIn]):
@@ -92,6 +98,78 @@ def stop_monitoring(user: dict = Depends(require_role("patient"))):
 
     monitor.stop()
     return {"message": "Monitoring stopped."}
+
+
+# =====================================
+# PATIENT: CAMERA VIEW (own camera only)
+# =====================================
+
+@router.post("/monitor/preview")
+def set_camera_preview(data: PreviewIn, user: dict = Depends(require_role("patient"))):
+    status = monitor.get_status()
+
+    if not status["running"] or status["patient_id"] != user["id"]:
+        raise HTTPException(409, "Start monitoring before turning on the preview.")
+
+    monitor.set_preview(data.enabled)
+    return {"preview": data.enabled}
+
+
+@router.get("/monitor/preview.jpg")
+def camera_preview_frame(user: dict = Depends(require_role("patient"))):
+    status = monitor.get_status()
+
+    if not status["running"] or status["patient_id"] != user["id"]:
+        raise HTTPException(404, "Not monitoring.")
+
+    jpeg = monitor.get_preview_jpeg()
+    if jpeg is None:
+        raise HTTPException(404, "Preview is off or no frame yet.")
+
+    return Response(
+        content=jpeg,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/monitor/stream.mjpeg")
+def camera_stream(user: dict = Depends(require_role("patient"))):
+    patient_id = user["id"]
+
+    status = monitor.get_status()
+    if not status["running"] or status["patient_id"] != patient_id:
+        raise HTTPException(409, "Start monitoring first.")
+
+    def frames():
+        # Count this viewer, so frames are captured while the view is open
+        monitor.add_viewer()
+        last = None
+        try:
+            while True:
+                status = monitor.get_status()
+                if not status["running"] or status["patient_id"] != patient_id:
+                    break
+
+                jpeg = monitor.get_preview_jpeg()
+                if jpeg is not None and jpeg is not last:
+                    last = jpeg
+                    header = (
+                        b"--frame\r\n"
+                        b"Content-Type: image/jpeg\r\n"
+                        b"Content-Length: " + str(len(jpeg)).encode() + b"\r\n\r\n"
+                    )
+                    yield header + jpeg + b"\r\n"
+
+                time.sleep(0.03)
+        finally:
+            monitor.remove_viewer()
+
+    return StreamingResponse(
+        frames(),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # =====================================

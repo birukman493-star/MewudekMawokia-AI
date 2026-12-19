@@ -2,6 +2,8 @@ import threading
 import time
 from datetime import datetime
 
+import cv2
+
 from app.database.db import get_connection
 from app.vision.camera import Camera
 from app.vision.pose_detector import PoseDetector
@@ -14,6 +16,22 @@ POSTURE_INDICES = [11, 12, 23, 24, 25, 26]   # shoulders, hips, knees
 
 VISIBILITY_THRESHOLD = 0.25   # matches MovementAnalyzer.visibility_threshold
 ALLOWED_FALL_TYPES = {"Quick Fall", "Slow Fall", "Collapse"}
+
+# Camera view settings (kept in memory only, never saved to disk)
+PREVIEW_WIDTH = 640
+PREVIEW_QUALITY = 75
+DRAW_VISIBILITY = 0.3
+
+# Body connections drawn on the camera view
+POSE_CONNECTIONS = [
+    (0, 1), (1, 2), (2, 3), (3, 7),
+    (0, 4), (4, 5), (5, 6), (6, 8),
+    (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
+    (15, 17), (15, 19), (15, 21), (16, 18), (16, 20), (16, 22),
+    (11, 23), (12, 24), (23, 24),
+    (23, 25), (25, 27), (27, 29), (29, 31), (27, 31),
+    (24, 26), (26, 28), (28, 30), (30, 32), (28, 32),
+]
 
 
 def _visible(landmarks, indices, threshold=VISIBILITY_THRESHOLD):
@@ -69,6 +87,12 @@ class MonitorService:
         self._stop_event = None
         self._status = _idle_status()
 
+        # Camera view state (in memory only)
+        self._preview_enabled = False
+        self._latest_jpeg = None
+        self._preview_lock = threading.Lock()
+        self._viewers = 0
+
     # =====================================
     # PUBLIC API (used by routes)
     # =====================================
@@ -80,11 +104,38 @@ class MonitorService:
     def is_running(self):
         return self._thread is not None and self._thread.is_alive()
 
+    def set_preview(self, enabled: bool):
+        with self._preview_lock:
+            self._preview_enabled = enabled
+            if not enabled:
+                self._viewers = 0
+                self._latest_jpeg = None
+
+    def add_viewer(self):
+        # Capture frames while at least one patient page is watching
+        with self._preview_lock:
+            self._viewers += 1
+            self._preview_enabled = True
+
+    def remove_viewer(self):
+        with self._preview_lock:
+            self._viewers = max(0, self._viewers - 1)
+            if self._viewers == 0:
+                self._preview_enabled = False
+                self._latest_jpeg = None
+
+    def get_preview_jpeg(self):
+        with self._preview_lock:
+            return self._latest_jpeg
+
     def start(self, patient_id, started_by):
         with self._control_lock:
 
             if self.is_running():
                 raise RuntimeError("Monitoring is already running.")
+
+            # Start with the camera view off, so no old frame is shown
+            self.set_preview(False)
 
             camera = Camera()
             if not camera.is_available():
@@ -177,6 +228,10 @@ class MonitorService:
                     updated_at=_now(),
                 )
 
+                # Build the camera view only while a patient page is watching
+                if self._preview_enabled:
+                    self._store_preview(frame, people)
+
                 # Save only when a fall is confirmed for the first time
                 if (
                     status["fall_state"] == "Fall Detected"
@@ -193,6 +248,7 @@ class MonitorService:
             self._update(error=str(error))
 
         finally:
+            self.set_preview(False)
             camera.release()
             detector.close()
             self._end_session(session_id)
@@ -202,6 +258,29 @@ class MonitorService:
                 detection_status="Stopped",
                 updated_at=_now(),
             )
+
+    # =====================================
+    # CAMERA VIEW (selfie style, with skeleton)
+    # =====================================
+
+    def _store_preview(self, frame, people):
+        height, width = frame.shape[:2]
+        small = cv2.resize(frame, (PREVIEW_WIDTH, int(height * PREVIEW_WIDTH / width)))
+
+        # Mirror the view, like a selfie camera
+        canvas = cv2.flip(small, 1)
+        canvas_h, canvas_w = canvas.shape[:2]
+
+        # Skeleton only. The dashboard shows the text as chips over the image.
+        if people:
+            _draw_skeleton(canvas, people[0], canvas_w, canvas_h)
+
+        ok, buffer = cv2.imencode(
+            ".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, PREVIEW_QUALITY]
+        )
+        if ok:
+            with self._preview_lock:
+                self._latest_jpeg = buffer.tobytes()
 
     # =====================================
     # ANALYSIS (mirrors the integrated test script)
@@ -311,6 +390,35 @@ class MonitorService:
     def _update(self, **values):
         with self._status_lock:
             self._status.update(values)
+
+
+# =====================================
+# DRAWING HELPER (for the camera view)
+# =====================================
+
+def _draw_skeleton(canvas, person, width, height):
+    """Draw the body landmarks and bones on the mirrored view."""
+    points = {}
+
+    for index, landmark in enumerate(person):
+        visibility = getattr(landmark, "visibility", 1.0)
+        if visibility is None or visibility < DRAW_VISIBILITY:
+            continue
+
+        # x is flipped because the view is mirrored
+        x = int((1.0 - landmark.x) * width)
+        y = int(landmark.y * height)
+
+        if 0 <= x < width and 0 <= y < height:
+            points[index] = (x, y)
+
+    for start, end in POSE_CONNECTIONS:
+        if start in points and end in points:
+            cv2.line(canvas, points[start], points[end], (255, 0, 0), 3, cv2.LINE_AA)
+
+    for x, y in points.values():
+        cv2.circle(canvas, (x, y), 6, (255, 255, 255), -1, cv2.LINE_AA)
+        cv2.circle(canvas, (x, y), 4, (0, 255, 0), -1, cv2.LINE_AA)
 
 
 # One shared instance for the whole server

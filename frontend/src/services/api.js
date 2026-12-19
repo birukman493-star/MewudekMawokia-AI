@@ -30,15 +30,92 @@ export const getMe = () => request('/auth/me');
 // Dashboards
 export const getDashboard = (role) => request(`/${role}/dashboard`);
 
-// Patient
+// Profile
+export const getProfile = () => request('/profile');
+export const savePhone = (phone) =>
+  request('/profile/phone', { method: 'PUT', body: { phone } });
+export const savePlace = (placeLabel) =>
+  request('/profile/place', { method: 'PUT', body: { place_label: placeLabel } });
+
+// Patient: monitoring
 export const startMonitoring = (position) =>
   request('/monitor/start', { method: 'POST', body: position || {} });
 export const stopMonitoring = () => request('/monitor/stop', { method: 'POST' });
 export const getMyFalls = () => request('/patient/falls');
 
+// Patient: live camera view.
+// Reads the MJPEG stream with the login header and calls onFrame(blob) for each frame.
+// Resolves when the server ends the stream; throws on errors.
+export async function streamPreviewFrames(onFrame, signal) {
+  const token = localStorage.getItem('token');
+
+  const res = await fetch(`${BASE_URL}/monitor/stream.mjpeg`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    cache: 'no-store',
+    signal,
+  });
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(
+      typeof data.detail === 'string' ? data.detail : `Camera stream error (${res.status}).`
+    );
+  }
+
+  const reader = res.body.getReader();
+  let buffer = new Uint8Array(0);
+
+  const append = (chunk) => {
+    const merged = new Uint8Array(buffer.length + chunk.length);
+    merged.set(buffer);
+    merged.set(chunk, buffer.length);
+    buffer = merged;
+  };
+
+  // Find a two-byte JPEG marker, such as 0xFF 0xD8 (start) or 0xFF 0xD9 (end)
+  const findMarker = (second, from) => {
+    for (let i = from; i < buffer.length - 1; i += 1) {
+      if (buffer[i] === 0xff && buffer[i + 1] === second) return i;
+    }
+    return -1;
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    append(value);
+
+    // Pull out every complete JPEG frame in the buffer
+    while (true) {
+      const start = findMarker(0xd8, 0);
+      if (start === -1) {
+        buffer = new Uint8Array(0); // only headers so far; nothing to keep
+        break;
+      }
+
+      const end = findMarker(0xd9, start + 2);
+      if (end === -1) {
+        buffer = buffer.slice(start); // keep the partial frame for the next chunk
+        break;
+      }
+
+      const frame = buffer.slice(start, end + 2);
+      buffer = buffer.slice(end + 2);
+      onFrame(new Blob([frame], { type: 'image/jpeg' }));
+    }
+  }
+}
+
 // Live status: a patient omits patientId; a caregiver or admin passes the patient's id
 export const getMonitorStatus = (patientId) =>
   request(patientId ? `/monitor/status?patient_id=${patientId}` : '/monitor/status');
+
+// Patient: caregiver contact and assistance
+export const getMyCaregivers = () => request('/patient/caregivers');
+export const requestAssistance = (position) =>
+  request('/patient/assistance-requests', { method: 'POST', body: position || {} });
+export const getLatestAssistance = () =>
+  request('/patient/assistance-requests/latest');
 
 // Caregiver
 export const getAssignedPatients = () => request('/caregiver/patients');
@@ -46,6 +123,10 @@ export const getPatientFalls = (patientId) =>
   request(`/caregiver/patients/${patientId}/falls`);
 export const acknowledgeFall = (fallId) =>
   request(`/caregiver/falls/${fallId}/acknowledge`, { method: 'POST' });
+export const getCaregiverContacts = () => request('/caregiver/contacts');
+export const getOpenAssistance = () => request('/caregiver/assistance-requests');
+export const acknowledgeAssistance = (requestId) =>
+  request(`/caregiver/assistance-requests/${requestId}/acknowledge`, { method: 'POST' });
 
 // Admin
 export const getAdminOverview = () => request('/admin/overview');
@@ -56,23 +137,8 @@ export const createAssignment = (caregiverId, patientId) =>
     method: 'POST',
     body: { caregiver_id: caregiverId, patient_id: patientId },
   });
-  // Profile
-export const getProfile = () => request('/profile');
-export const savePhone = (phone) =>
-  request('/profile/phone', { method: 'PUT', body: { phone } });
 
-// Patient: caregiver contact and assistance
-export const getMyCaregivers = () => request('/patient/caregivers');
-export const requestAssistance = (position) =>
-  request('/patient/assistance-requests', { method: 'POST', body: position || {} });
-export const getLatestAssistance = () =>
-  request('/patient/assistance-requests/latest');
-
-// Caregiver: patient contacts and assistance
-export const getCaregiverContacts = () => request('/caregiver/contacts');
-export const getOpenAssistance = () => request('/caregiver/assistance-requests');
-export const acknowledgeAssistance = (requestId) =>
-  request(`/caregiver/assistance-requests/${requestId}/acknowledge`, { method: 'POST' });
+// Speech (offline Amharic and Afaan Oromo voices, generated on the server)
 export async function getSpeechAudio(language, kind) {
   const token = localStorage.getItem('token');
   const params = new URLSearchParams({ language, kind });

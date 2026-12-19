@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth, ROLE_HOME } from '../context/AuthContext';
+import * as api from '../services/api';
 
 export default function Login() {
-  const { user, loading, login } = useAuth();
-  const navigate = useNavigate();
+  const { user, loading } = useAuth();
   const location = useLocation();
 
   const [email, setEmail] = useState('');
@@ -12,19 +12,33 @@ export default function Login() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Already logged in: go to the dashboard for the saved role
-  if (!loading && user) return <Navigate to={ROLE_HOME[user.role]} replace />;
+  // Already signed in: go straight to the dashboard for the saved role
+  if (!loading && user) {
+    return <Navigate to={ROLE_HOME[user.role] || '/'} replace />;
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSubmitting(true);
+
     try {
-      const loggedIn = await login(email.trim(), password);
-      navigate(ROLE_HOME[loggedIn.role], { replace: true });
+      // The server returns the token and the user, including the role from the database
+      const { token, user: signedIn } = await api.login(email.trim(), password);
+
+      const destination = ROLE_HOME[signedIn.role];
+      if (!destination) {
+        setError(`Unknown role in database: "${signedIn.role}"`);
+        setSubmitting(false);
+        return;
+      }
+
+      localStorage.setItem('token', token);
+
+      // Full page load: the dashboard reads the saved token and role
+      window.location.assign(destination);
     } catch (err) {
       setError(err.message);
-    } finally {
       setSubmitting(false);
     }
   };
@@ -38,21 +52,34 @@ export default function Login() {
         </div>
 
         {location.state?.registered && (
-          <p className="form-success">Account created. You can log in now.</p>
+          <p className="form-success">Account created. Logging you in…</p>
         )}
 
         <form onSubmit={handleSubmit}>
           <div className="field">
             <label htmlFor="email">Email</label>
-            <input id="email" type="email" value={email}
-              onChange={(e) => setEmail(e.target.value)} required />
+            <input
+              id="email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
           </div>
+
           <div className="field">
             <label htmlFor="password">Password</label>
-            <input id="password" type="password" value={password}
-              onChange={(e) => setPassword(e.target.value)} required />
+            <input
+              id="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
           </div>
+
           {error && <p className="form-error">{error}</p>}
+
           <button className="btn btn-primary btn-block" type="submit" disabled={submitting}>
             {submitting ? 'Logging in…' : 'Log in'}
           </button>

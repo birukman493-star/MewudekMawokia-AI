@@ -1271,3 +1271,128 @@ input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 4px 
 @media (prefers-reduced-motion: reduce) {
   .live-alert { animation: none; }
 }
+/* Camera preview on the patient page */
+.pt-preview-box {
+  margin-top: 16px;
+  text-align: center;
+}
+
+.pt-preview {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  margin: 12px auto 0;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+}
+
+/* =====================================
+   Patient camera card (selfie view, reference design)
+   ===================================== */
+
+.pt-cam {
+  position: relative;
+  width: 100%;
+  max-width: 560px;
+  aspect-ratio: 4 / 3;
+  margin: 22px auto 0;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #0d1117;
+  display: grid;
+  place-items: center;
+}
+
+.pt-cam-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pt-cam-off {
+  color: #a1a1aa;
+  font-size: 14px;
+}
+
+/* Chips over the camera view */
+.pt-chip {
+  position: absolute;
+  top: 14px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font: 600 13px Outfit, sans-serif;
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.pt-chip-left { left: 14px; }
+.pt-chip-right { right: 14px; }
+
+.pt-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 8px #22c55e;
+}
+
+.pt-chip-dot.off {
+  background: #a1a1aa;
+  box-shadow: none;
+}
+
+/* Round gradient button, like the reference design */
+.pt-round {
+  width: 170px;
+  height: 170px;
+  margin: 26px auto 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  border-radius: 50%;
+  border: 0;
+  background: linear-gradient(135deg, var(--primary), var(--accent));
+  color: #fff;
+  font: 800 19px Outfit, sans-serif;
+  line-height: 1.2;
+  cursor: pointer;
+  box-shadow: 0 0 60px var(--glow);
+  transition: transform 0.3s, box-shadow 0.3s;
+}
+
+.pt-round:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.pt-round:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+@media (max-width: 600px) {
+  .pt-round { width: 150px; height: 150px; font-size: 17px; }
+  .pt-chip { font-size: 12px; padding: 6px 11px; }
+}
+
+/* Stop alert sound button (patient page) */
+.pt-alert-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: -12px 0 24px;
+}
+
+.pt-alert-note {
+  font-size: 13px;
+}
