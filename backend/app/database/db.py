@@ -1,13 +1,16 @@
+import os
 import sqlite3
 from pathlib import Path
 
-# Database file: backend/safemotion.db
-DB_PATH = Path(__file__).resolve().parents[2] / "safemotion.db"
+# Database file. On Render, set DB_PATH to the persistent disk path.
+# Locally, the default is backend/safemotion.db.
+DB_PATH = Path(os.getenv("DB_PATH", Path(__file__).resolve().parents[2] / "safemotion.db"))
 
 
 def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    # Enforce foreign keys (SQLite leaves them off by default)
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
@@ -22,6 +25,7 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Which caregiver is responsible for which patient (set by admin)
 CREATE TABLE IF NOT EXISTS caregiver_assignments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     caregiver_id INTEGER NOT NULL,
@@ -37,6 +41,7 @@ CREATE TABLE IF NOT EXISTS caregiver_assignments (
 CREATE INDEX IF NOT EXISTS idx_assignments_patient
 ON caregiver_assignments(patient_id);
 
+-- One row per monitoring run (place and location saved when monitoring starts)
 CREATE TABLE IF NOT EXISTS monitoring_sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     patient_id INTEGER NOT NULL,
@@ -51,10 +56,12 @@ CREATE TABLE IF NOT EXISTS monitoring_sessions (
     FOREIGN KEY (started_by) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- Only one session may have active = 1 at any time
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_monitoring_session
 ON monitoring_sessions(active)
 WHERE active = 1;
 
+-- One row per confirmed fall (no raw video)
 CREATE TABLE IF NOT EXISTS fall_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id INTEGER NOT NULL,
@@ -75,6 +82,7 @@ CREATE TABLE IF NOT EXISTS fall_events (
 CREATE INDEX IF NOT EXISTS idx_fall_events_patient
 ON fall_events(patient_id, detected_at);
 
+-- Contact details and place label (one row per user, optional)
 CREATE TABLE IF NOT EXISTS user_profiles (
     user_id INTEGER PRIMARY KEY,
     phone TEXT,
@@ -82,6 +90,7 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- "Request caregiver assistance" from a patient (place and location saved)
 CREATE TABLE IF NOT EXISTS assistance_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     patient_id INTEGER NOT NULL,

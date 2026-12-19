@@ -1,15 +1,19 @@
+import os
+
 import cv2
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routes.monitor_routes import router as monitor_router
-# Authentication and dashboards
+
+# Database and routes
 from app.database.db import init_db
 from app.routes.auth_routes import router as auth_router
 from app.routes.dashboard_routes import router as dashboard_router
 from app.routes.admin_routes import router as admin_router
+from app.routes.monitor_routes import router as monitor_router
 from app.routes.live_routes import router as live_router
 from app.routes.assistance_routes import router as assistance_router
 from app.routes.speech_routes import router as speech_router
+
 # Vision modules
 from app.vision.camera import Camera
 from app.vision.pose_detector import PoseDetector
@@ -22,22 +26,32 @@ from app.vision.movement_analyzer import MovementAnalyzer
 
 app = FastAPI(title="SafeMotion AI")
 
-# Allow the Vite dev server (React frontend) to call the API
+# Allowed websites that can call the API. Locally: http://localhost:5173.
+# On Render, set ALLOWED_ORIGINS to your frontend address.
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.include_router(monitor_router)
-# Create the users table when the server starts
+
+
+# Create the database tables when the server starts
 @app.on_event("startup")
 def startup():
     init_db()
 
+
 app.include_router(auth_router)
 app.include_router(dashboard_router)
 app.include_router(admin_router)
+app.include_router(monitor_router)
 app.include_router(live_router)
 app.include_router(assistance_router)
 app.include_router(speech_router)
