@@ -1,0 +1,39 @@
+.ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Faint dot grid */
+.ambient::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, rgba(128, 128, 128, 0.12) 1px, transparent 1px) 0 0 / 40px 40px;
+}
+
+/* Soft coloured glow orbs */
+.ambient-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(80px);
+  opacity: 0.5;
+}
+
+.ambient-blob-1 {
+  width: 500px;
+  height: 500px;
+  background: var(--primary);
+  top: -150px;
+  left: -120px;
+}
+
+.ambient-blob-2 {
+  width: 400px;
+  height: 400px;
+  background: var(--accent);
+  bottom: -120px;
+  right: -100px;
+}

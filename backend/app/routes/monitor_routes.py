@@ -1,0 +1,232 @@
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+import sqlite3
+
+from app.database.db import get_connection
+from app.routes.auth_routes import get_current_user, require_role
+from app.services.monitor_service import monitor
+
+router = APIRouter(prefix="/api", tags=["monitoring"])
+
+
+class AssignIn(BaseModel):
+    caregiver_id: int
+    patient_id: int
+
+
+def caregiver_is_assigned(conn, caregiver_id: int, patient_id: int) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM caregiver_assignments WHERE caregiver_id = ? AND patient_id = ?",
+        (caregiver_id, patient_id),
+    ).fetchone()
+    return row is not None
+
+
+# =====================================
+# PATIENT: START / STOP MONITORING
+# =====================================
+
+@router.post("/monitor/start")
+def start_monitoring(user: dict = Depends(require_role("patient"))):
+    try:
+        session_id = monitor.start(patient_id=user["id"], started_by=user["id"])
+    except RuntimeError as error:
+        message = str(error)
+        # Only one patient may be monitored at a time
+        code = 409 if "already running" in message else 503
+        raise HTTPException(code, message)
+
+    return {"session_id": session_id, "message": "Monitoring started."}
+
+
+@router.post("/monitor/stop")
+def stop_monitoring(user: dict = Depends(require_role("patient"))):
+    status = monitor.get_status()
+
+    # A patient can stop only their own session
+    if not status["running"] or status["patient_id"] != user["id"]:
+        raise HTTPException(404, "You are not being monitored right now.")
+
+    monitor.stop()
+    return {"message": "Monitoring stopped."}
+
+
+# =====================================
+# LIVE STATUS (patient, caregiver, admin)
+# =====================================
+
+@router.get("/monitor/status")
+def monitoring_status(
+    patient_id: Optional[int] = None,
+    user: dict = Depends(get_current_user),
+):
+    conn = get_connection()
+    try:
+        if user["role"] == "patient":
+            target_id = user["id"]
+            if patient_id is not None and patient_id != user["id"]:
+                raise HTTPException(403, "You can only view your own status.")
+
+        elif user["role"] == "caregiver":
+            if patient_id is None:
+                raise HTTPException(400, "patient_id is required.")
+            if not caregiver_is_assigned(conn, user["id"], patient_id):
+                raise HTTPException(403, "This patient is not assigned to you.")
+            target_id = patient_id
+
+        else:  # admin
+            if patient_id is None:
+                raise HTTPException(400, "patient_id is required.")
+            target_id = patient_id
+    finally:
+        conn.close()
+
+    status = monitor.get_status()
+
+    # Only report live data for the patient being asked about
+    if status["running"] and status["patient_id"] == target_id:
+        return status
+
+    return {
+        "running": False,
+        "patient_id": target_id,
+        "detection_status": "Not monitoring",
+    }
+
+
+# =====================================
+# PATIENT: OWN FALL HISTORY
+# =====================================
+
+@router.get("/patient/falls")
+def my_falls(user: dict = Depends(require_role("patient"))):
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, fall_type, detected_at, body_angle, baseline_drop, "
+            "acknowledged_at FROM fall_events "
+            "WHERE patient_id = ? ORDER BY detected_at DESC LIMIT 100",
+            (user["id"],),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(row) for row in rows]
+
+
+# =====================================
+# CAREGIVER: ASSIGNED PATIENTS AND FALLS
+# =====================================
+
+@router.get("/caregiver/patients")
+def my_patients(user: dict = Depends(require_role("caregiver"))):
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT u.id, u.full_name, u.email FROM caregiver_assignments a "
+            "JOIN users u ON u.id = a.patient_id "
+            "WHERE a.caregiver_id = ? ORDER BY u.full_name",
+            (user["id"],),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(row) for row in rows]
+
+
+@router.get("/caregiver/patients/{patient_id}/falls")
+def patient_falls(patient_id: int, user: dict = Depends(require_role("caregiver"))):
+    conn = get_connection()
+    try:
+        if not caregiver_is_assigned(conn, user["id"], patient_id):
+            raise HTTPException(403, "This patient is not assigned to you.")
+
+        rows = conn.execute(
+            "SELECT id, fall_type, detected_at, body_angle, baseline_drop, "
+            "acknowledged_by, acknowledged_at FROM fall_events "
+            "WHERE patient_id = ? ORDER BY detected_at DESC LIMIT 100",
+            (patient_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(row) for row in rows]
+
+
+@router.post("/caregiver/falls/{fall_id}/acknowledge")
+def acknowledge_fall(fall_id: int, user: dict = Depends(require_role("caregiver"))):
+    conn = get_connection()
+    try:
+        fall = conn.execute(
+            "SELECT id, patient_id FROM fall_events WHERE id = ?", (fall_id,)
+        ).fetchone()
+
+        if fall is None:
+            raise HTTPException(404, "Fall event not found.")
+
+        if not caregiver_is_assigned(conn, user["id"], fall["patient_id"]):
+            raise HTTPException(403, "This patient is not assigned to you.")
+
+        conn.execute(
+            "UPDATE fall_events SET acknowledged_by = ?, acknowledged_at = CURRENT_TIMESTAMP "
+            "WHERE id = ? AND acknowledged_by IS NULL",
+            (user["id"], fall_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"message": "Fall acknowledged."}
+
+
+# =====================================
+# ADMIN: CAREGIVER ASSIGNMENTS
+# =====================================
+
+@router.post("/admin/assignments", status_code=201)
+def assign_caregiver(data: AssignIn, user: dict = Depends(require_role("admin"))):
+    conn = get_connection()
+    try:
+        caregiver = conn.execute(
+            "SELECT id FROM users WHERE id = ? AND role = 'caregiver'",
+            (data.caregiver_id,),
+        ).fetchone()
+        patient = conn.execute(
+            "SELECT id FROM users WHERE id = ? AND role = 'patient'",
+            (data.patient_id,),
+        ).fetchone()
+
+        if caregiver is None:
+            raise HTTPException(400, "caregiver_id does not belong to a caregiver.")
+        if patient is None:
+            raise HTTPException(400, "patient_id does not belong to a patient.")
+
+        try:
+            conn.execute(
+                "INSERT INTO caregiver_assignments (caregiver_id, patient_id, assigned_by) "
+                "VALUES (?, ?, ?)",
+                (data.caregiver_id, data.patient_id, user["id"]),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "This caregiver is already assigned to this patient.")
+    finally:
+        conn.close()
+
+    return {"message": "Caregiver assigned to patient."}
+
+
+@router.get("/admin/assignments")
+def list_assignments(user: dict = Depends(require_role("admin"))):
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT a.id, a.caregiver_id, c.full_name AS caregiver_name, "
+            "a.patient_id, p.full_name AS patient_name, a.created_at "
+            "FROM caregiver_assignments a "
+            "JOIN users c ON c.id = a.caregiver_id "
+            "JOIN users p ON p.id = a.patient_id "
+            "ORDER BY a.created_at DESC"
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(row) for row in rows]

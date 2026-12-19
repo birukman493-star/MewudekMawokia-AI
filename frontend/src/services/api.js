@@ -18,6 +18,7 @@ async function request(path, { method = 'GET', body } = {}) {
   return data;
 }
 
+// Auth
 export const register = (payload) =>
   request('/auth/register', { method: 'POST', body: payload });
 
@@ -26,5 +27,31 @@ export const login = (email, password) =>
 
 export const getMe = () => request('/auth/me');
 
-// role is 'admin', 'caregiver', or 'patient'
+// Dashboards
 export const getDashboard = (role) => request(`/${role}/dashboard`);
+
+// Patient
+export const startMonitoring = () => request('/monitor/start', { method: 'POST' });
+export const stopMonitoring = () => request('/monitor/stop', { method: 'POST' });
+export const getMyFalls = () => request('/patient/falls');
+
+// Live status: a patient omits patientId; a caregiver or admin passes the patient's id
+export const getMonitorStatus = (patientId) =>
+  request(patientId ? `/monitor/status?patient_id=${patientId}` : '/monitor/status');
+
+// Caregiver
+export const getAssignedPatients = () => request('/caregiver/patients');
+export const getPatientFalls = (patientId) =>
+  request(`/caregiver/patients/${patientId}/falls`);
+export const acknowledgeFall = (fallId) =>
+  request(`/caregiver/falls/${fallId}/acknowledge`, { method: 'POST' });
+
+// Admin
+export const getAdminOverview = () => request('/admin/overview');
+export const getAdminUsers = () => request('/admin/users');
+export const getAssignments = () => request('/admin/assignments');
+export const createAssignment = (caregiverId, patientId) =>
+  request('/admin/assignments', {
+    method: 'POST',
+    body: { caregiver_id: caregiverId, patient_id: patientId },
+  });

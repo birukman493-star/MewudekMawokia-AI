@@ -1,0 +1,83 @@
+/* =====================================
+   Typography system
+   Body: Inter · Headings: Outfit
+   Subtitles, badges, eyebrows: Plus Jakarta Sans
+   ===================================== */
+
+:root {
+  --font-body: 'Inter', sans-serif;
+  --font-display: 'Outfit', sans-serif;
+  --font-brand: 'Plus Jakarta Sans', sans-serif;
+}
+
+/* Body and general text: 16px, normal */
+body {
+  font-family: var(--font-body);
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+h1, h2, h3, h4 {
+  font-family: var(--font-display);
+}
+
+/* Hero title (38.4px to 64px, weight 800) */
+.hero-title,
+.home-hero .hero-title,
+.pub-h1 {
+  font-family: var(--font-display);
+  font-size: clamp(2.4rem, 4.4vw, 4rem);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  margin: 22px 0 18px;
+}
+
+/* Hero subtitle (16.8px to 20px, weight 450) */
+.hero-subtitle,
+.home-hero .hero-subtitle,
+.pub-lead {
+  font-family: var(--font-brand);
+  font-size: clamp(1.05rem, 1.8vw, 1.25rem);
+  font-weight: 450;
+  line-height: 1.7;
+  color: var(--muted);
+  max-width: 560px;
+}
+
+/* Section headings and story captions (weight 750) */
+.section-heading,
+.feature-story-caption,
+.pub-h2 {
+  font-family: var(--font-display);
+  font-size: clamp(1.7rem, 3vw, 2.45rem);
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  margin: 10px 0 40px;
+}
+
+/* Testimonial quotes */
+.testimonial-quote {
+  font-family: var(--font-body);
+  font-style: italic;
+  font-size: 0.95rem;
+}
+
+/* Eyebrows, badges and pills */
+.eyebrow,
+.pill,
+.pub-pill,
+.badge,
+.tag2,
+.ad-role {
+  font-family: var(--font-brand);
+}
+
+.eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}

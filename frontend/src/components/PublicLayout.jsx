@@ -5,25 +5,36 @@ const LINKS = [
   { to: '/', label: 'Home', end: true },
   { to: '/about', label: 'About' },
   { to: '/contact', label: 'Contact' },
-  { to: '/login', label: 'Login' },
-  { to: '/register', label: 'Registration' },
 ];
 
 export default function PublicLayout() {
   return (
     <>
-      <header className="public-nav">
-        <div className="logo">SafeMotion <span>AI</span></div>
-        <nav className="public-nav-links">
-          {LINKS.map((l) => (
-            <NavLink key={l.to} to={l.to} end={l.end}
-              className={({ isActive }) => (isActive ? 'active' : '')}>
-              {l.label}
-            </NavLink>
-          ))}
+      <header className="site-nav">
+        <div className="logo site-logo">SafeMotion <span>AI</span></div>
+
+        <nav className="site-pill">
+          <div className="site-links">
+            {LINKS.map((link) => (
+              <NavLink
+                key={link.to}
+                to={link.to}
+                end={link.end}
+                className={({ isActive }) => (isActive ? 'site-link on' : 'site-link')}
+              >
+                {link.label}
+              </NavLink>
+            ))}
+          </div>
           <ThemeToggle />
         </nav>
+
+        <div className="site-actions">
+          <NavLink to="/login" className="btn btn-sm">Login</NavLink>
+          <NavLink to="/register" className="btn btn-sm btn-primary">Registration</NavLink>
+        </div>
       </header>
+
       <Outlet />
     </>
   );

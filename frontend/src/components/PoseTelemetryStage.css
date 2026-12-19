@@ -1,0 +1,454 @@
+/* =====================================
+   Pose Telemetry Stage: human-like motion
+   ===================================== */
+
+.pose-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #050b14;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35);
+  color: #e6f1ff;
+  font-family: var(--font-brand, 'Plus Jakarta Sans', sans-serif);
+}
+
+/* Breathing glow behind the figure */
+.pose-aura {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 70%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, rgba(59, 130, 246, 0.28), transparent 62%),
+    radial-gradient(circle at 70% 75%, rgba(139, 92, 246, 0.18), transparent 60%);
+  filter: blur(20px);
+  animation: pose-aura 5s ease-in-out infinite;
+}
+
+/* Floating particles */
+.pose-particles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pose-particles span {
+  position: absolute;
+  border-radius: 50%;
+  background: #7dd3fc;
+  box-shadow: 0 0 8px #38bdf8;
+  opacity: 0.2;
+  animation: pose-drift 6s ease-in-out infinite;
+}
+
+/* Chips */
+.pose-chip {
+  position: absolute;
+  top: 14px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 50px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #cfe3f5;
+  background: rgba(10, 18, 30, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.pose-chip-label { left: 14px; }
+.pose-chip-status { right: 14px; }
+.pose-ok { color: #34d399; }
+.pose-latency { color: #34d399; opacity: 0.85; }
+.pose-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  animation: pose-blink 1.6s ease-in-out infinite;
+}
+
+/* Orb with rotating rings */
+.pose-orb {
+  position: absolute;
+  left: 10%;
+  top: 42%;
+  width: 54%;
+  aspect-ratio: 1;
+  transform: translateY(-50%);
+}
+.pose-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+.pose-ring-dash {
+  inset: -5%;
+  border: 2px dashed rgba(56, 189, 248, 0.35);
+  animation: pose-spin 30s linear infinite;
+}
+.pose-ring-outer {
+  border: 3px solid transparent;
+  border-top-color: #38bdf8;
+  border-right-color: #38bdf8;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.7));
+  animation: pose-spin 14s linear infinite;
+}
+.pose-ring-inner {
+  inset: 10%;
+  border: 2px solid transparent;
+  border-bottom-color: #8b5cf6;
+  border-left-color: #8b5cf6;
+  filter: drop-shadow(0 0 8px rgba(139, 92, 246, 0.7));
+  animation: pose-spin 9s linear infinite reverse;
+}
+
+/* Floor shadow under the figure */
+.pose-floor {
+  position: absolute;
+  left: 50%;
+  bottom: 8%;
+  width: 46%;
+  height: 6%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(56, 189, 248, 0.55), transparent 70%);
+  filter: blur(4px);
+  animation: pose-floor 1.2s ease-in-out infinite;
+}
+
+/* Scanning light, clipped to the circle */
+.pose-scan-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.pose-scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 18%;
+  background: linear-gradient(180deg, transparent, rgba(56, 189, 248, 0.18), transparent);
+  animation: pose-scan 3.8s linear infinite;
+}
+
+/* Skeleton figure */
+.pose-figure {
+  position: absolute;
+  left: 27%;
+  top: 9%;
+  width: 46%;
+  height: 82%;
+  overflow: visible;
+  z-index: 2;
+}
+
+/* Whole body bounces with each step (two bounces per cycle) */
+.pose-bob {
+  animation: pose-bob 1.2s ease-in-out infinite;
+}
+
+/* Torso: soft shape that breathes */
+.pose-torso {
+  transform-box: view-box;
+  transform-origin: 100px 120px;
+  animation: pose-breathe 3.6s ease-in-out infinite;
+}
+.pose-torso-shape {
+  fill: rgba(56, 189, 248, 0.12);
+  stroke: #7dd3fc;
+  stroke-width: 2;
+  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.6));
+}
+
+/* Head with a slight tilt */
+.pose-head {
+  fill: rgba(56, 189, 248, 0.12);
+  stroke: #7dd3fc;
+  stroke-width: 3;
+  transform-box: view-box;
+  transform-origin: 100px 60px;
+  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.6));
+  animation: pose-head 4.8s ease-in-out infinite;
+}
+
+/* Bones: tapered thickness for a more human look */
+.pose-seg {
+  fill: none;
+  stroke: #7dd3fc;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.8));
+}
+.pose-neck { stroke-width: 6; }
+.pose-upper { stroke-width: 8; }
+.pose-lower { stroke-width: 6; }
+.pose-thigh { stroke-width: 12; }
+.pose-calf { stroke-width: 8; }
+
+.pose-foot {
+  fill: none;
+  stroke: #7dd3fc;
+  stroke-width: 6;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.8));
+}
+
+.pose-hand {
+  fill: #bae6fd;
+  filter: drop-shadow(0 0 4px #38bdf8);
+}
+
+.pose-joint {
+  fill: #e0f2fe;
+  filter: drop-shadow(0 0 6px #38bdf8);
+  animation: pose-joint 2.4s ease-in-out infinite;
+}
+.pose-joint:nth-of-type(2) { animation-delay: 0.3s; }
+.pose-joint:nth-of-type(3) { animation-delay: 0.6s; }
+
+/* Limbs rotate around their own joint (set per element with --ox / --oy) */
+.pose-limb {
+  transform-box: view-box;
+  transform-origin: var(--ox) var(--oy);
+}
+
+/* Legs: thigh swings from the hip, shin bends at the knee */
+.pose-leg-l > .pose-thigh,
+.pose-leg-l { animation: pose-thigh 2.4s ease-in-out infinite; }
+.pose-leg-r { animation: pose-thigh 2.4s ease-in-out infinite; animation-delay: -1.2s; }
+.pose-shin { animation: pose-shin 2.4s ease-in-out infinite; }
+.pose-leg-r .pose-shin { animation-delay: -1.2s; }
+
+/* Arms: swing opposite to the legs on each side */
+.pose-arm-l { animation: pose-arm-a 2.4s ease-in-out infinite; animation-delay: -1.2s; }
+.pose-arm-r { animation: pose-arm-b 2.4s ease-in-out infinite; }
+.pose-forearm { animation: pose-forearm 2.4s ease-in-out infinite; animation-delay: -0.15s; }
+
+/* Telemetry card */
+.pose-card {
+  position: absolute;
+  right: 4%;
+  top: 28%;
+  z-index: 4;
+  width: 46%;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: rgba(12, 22, 36, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  box-shadow: 0 0 30px rgba(56, 189, 248, 0.15);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: pose-float 4s ease-in-out infinite;
+}
+.pose-card-label {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9fb7cc;
+}
+.pose-card-value {
+  margin: 4px 0 8px;
+  font-family: var(--font-display, 'Outfit', sans-serif);
+  font-weight: 800;
+  font-size: clamp(0.95rem, 2.2vw, 1.3rem);
+  letter-spacing: 0.02em;
+  color: #38bdf8;
+}
+.pose-arrow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 0 12px;
+}
+.pose-arrow-bar {
+  flex: 1;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #38bdf8, #60a5fa);
+  transform-origin: left center;
+  animation: pose-bar 2.4s ease-in-out infinite;
+}
+.pose-chev {
+  width: 8px;
+  height: 8px;
+  border-top: 2px solid #38bdf8;
+  border-right: 2px solid #38bdf8;
+  transform: rotate(45deg);
+  animation: pose-chev 1.2s ease-in-out infinite;
+}
+.pose-chev:nth-child(3) { animation-delay: 0.2s; }
+.pose-chev:nth-child(4) { animation-delay: 0.4s; }
+.pose-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  color: #cfe3f5;
+}
+.pose-metrics p { margin: 0; }
+.pose-metrics b { color: #fff; font-weight: 700; }
+.pose-tick { display: inline-block; animation: pose-tick 0.4s ease both; }
+.pose-muted { color: #9fb7cc !important; font-size: 12px; }
+
+/* Caption bar */
+.pose-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 36px 20px 16px;
+  background: linear-gradient(180deg, transparent, rgba(5, 11, 20, 0.95));
+}
+.pose-caption {
+  margin: 0;
+  font-family: var(--font-display, 'Outfit', sans-serif);
+  font-weight: 750;
+  font-size: clamp(0.95rem, 1.6vw, 1.1rem);
+  line-height: 1.35;
+  color: #fff;
+  animation: pose-caption 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.pose-dots { display: flex; gap: 6px; }
+.pose-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.25);
+  transition: width 0.4s ease, background 0.4s ease;
+}
+.pose-dots span.on {
+  width: 18px;
+  border-radius: 6px;
+  background: #38bdf8;
+}
+
+/* Keyframes: eased curves give natural, unhurried motion */
+@keyframes pose-spin { to { transform: rotate(360deg); } }
+
+@keyframes pose-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+@keyframes pose-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.025); }
+}
+
+@keyframes pose-head {
+  0%, 100% { transform: rotate(-1.5deg); }
+  50% { transform: rotate(1.5deg); }
+}
+
+@keyframes pose-thigh {
+  0%, 100% { transform: rotate(14deg); }
+  50% { transform: rotate(-14deg); }
+}
+
+@keyframes pose-shin {
+  0%, 100% { transform: rotate(-2deg); }
+  30% { transform: rotate(-16deg); }
+  60% { transform: rotate(4deg); }
+}
+
+@keyframes pose-arm-a {
+  0%, 100% { transform: rotate(-12deg); }
+  50% { transform: rotate(12deg); }
+}
+
+@keyframes pose-arm-b {
+  0%, 100% { transform: rotate(12deg); }
+  50% { transform: rotate(-12deg); }
+}
+
+@keyframes pose-forearm {
+  0%, 100% { transform: rotate(-8deg); }
+  50% { transform: rotate(10deg); }
+}
+
+@keyframes pose-joint {
+  0%, 100% { opacity: 0.5; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+@keyframes pose-floor {
+  0%, 100% { transform: translateX(-50%) scaleX(1); opacity: 0.6; }
+  50% { transform: translateX(-50%) scaleX(0.86); opacity: 0.3; }
+}
+
+@keyframes pose-scan {
+  0% { top: -20%; }
+  100% { top: 105%; }
+}
+
+@keyframes pose-aura {
+  0%, 100% { transform: translate(-50%, -50%) scale(0.96); opacity: 0.6; }
+  50% { transform: translate(-50%, -50%) scale(1.04); opacity: 1; }
+}
+
+@keyframes pose-drift {
+  0%, 100% { transform: translate(0, 0); opacity: 0.2; }
+  50% { transform: translate(6px, -10px); opacity: 0.9; }
+}
+
+@keyframes pose-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes pose-bar {
+  0%, 100% { transform: scaleX(0.2); opacity: 0.4; }
+  50% { transform: scaleX(1); opacity: 1; }
+}
+
+@keyframes pose-chev {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 1; }
+}
+
+@keyframes pose-tick {
+  from { opacity: 0.2; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes pose-caption {
+  from { opacity: 0; transform: translateY(8px); filter: blur(4px); }
+  to { opacity: 1; transform: none; filter: blur(0); }
+}
+
+@keyframes pose-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* Small screens */
+@media (max-width: 600px) {
+  .pose-chip-status { font-size: 11px; }
+  .pose-card { width: 52%; top: 24%; padding: 10px 12px; }
+  .pose-metrics { font-size: 12px; }
+  .pose-foot { padding-top: 24px; }
+}
+
+/* Visitors who ask for less motion see the stage still */
+@media (prefers-reduced-motion: reduce) {
+  .pose-stage *,
+  .pose-stage {
+    animation: none !important;
+  }
+}

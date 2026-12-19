@@ -11,7 +11,7 @@ import PatientDashboard from './pages/dashboards/PatientDashboard';
 export default function App() {
   return (
     <Routes>
-      {/* Public website */}
+      {/* Public website: one navbar, provided by PublicLayout */}
       <Route element={<PublicLayout />}>
         <Route path="/" element={<Home />} />
         <Route path="/about" element={<About />} />
@@ -20,13 +20,19 @@ export default function App() {
         <Route path="/register" element={<Register />} />
       </Route>
 
-      {/* Role-protected dashboards */}
-      <Route path="/admin/dashboard"
-        element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>} />
-      <Route path="/caregiver/dashboard"
-        element={<ProtectedRoute role="caregiver"><CaregiverDashboard /></ProtectedRoute>} />
-      <Route path="/patient/dashboard"
-        element={<ProtectedRoute role="patient"><PatientDashboard /></ProtectedRoute>} />
+      {/* Dashboards: no public navbar */}
+      <Route
+        path="/admin/dashboard"
+        element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>}
+      />
+      <Route
+        path="/caregiver/dashboard"
+        element={<ProtectedRoute role="caregiver"><CaregiverDashboard /></ProtectedRoute>}
+      />
+      <Route
+        path="/patient/dashboard"
+        element={<ProtectedRoute role="patient"><PatientDashboard /></ProtectedRoute>}
+      />
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
