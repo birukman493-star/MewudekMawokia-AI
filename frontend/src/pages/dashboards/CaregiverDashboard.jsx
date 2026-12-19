@@ -4,12 +4,16 @@ import { useAuth } from '../../context/AuthContext';
 import * as api from '../../services/api';
 import useLiveMonitor from '../../hooks/useLiveMonitor';
 import useRepeatingAlarm, { isWithinAlarmWindow } from '../../hooks/useRepeatingAlarm';
+import useVoiceAlert from '../../hooks/useVoiceAlert';
 import { playAlertTone } from '../../utils/alertTone';
+import { speakAlert, voiceNote } from '../../utils/voiceAlert';
 import { locationText, mapLink } from '../../utils/location';
 import ThemeToggle from '../../components/ThemeToggle';
+import AlertBanner from '../../components/AlertBanner';
 
 const HISTORY_MS = 5000;
 const LANG_KEY = 'caregiver_voice_language';
+const SPEAK_KEY = 'caregiver_speak_alerts';
 const LANGUAGES = ['Amharic', 'Afaan Oromo', 'English'];
 
 // The database stores times in UTC without a timezone marker
@@ -121,6 +125,8 @@ export default function CaregiverDashboard() {
   const [language, setLanguage] = useState(
     () => localStorage.getItem(LANG_KEY) || 'Amharic'
   );
+  const [speakOn, setSpeakOn] = useState(() => localStorage.getItem(SPEAK_KEY) !== '0');
+  const [testNote, setTestNote] = useState('');
 
   // Last count of open requests, so a new request plays the tone once
   const seenRequests = useRef(null);
@@ -191,6 +197,22 @@ export default function CaregiverDashboard() {
 
   useRepeatingAlarm(alarmActive);
 
+  // Spoken and on-screen alert: a request takes priority over a fall
+  const voiceKind = requests.length > 0 ? 'request' : pendingFall ? 'fall' : null;
+  const voiceName =
+    requests.length > 0
+      ? requests[0].patient_name
+      : pendingFall
+        ? pendingFall.patient_name
+        : '';
+
+  const voiceStatus = useVoiceAlert({
+    enabled: speakOn,
+    language,
+    kind: voiceKind,
+    name: voiceName,
+  });
+
   const visibleFalls = useMemo(
     () =>
       filter === 'all'
@@ -237,6 +259,18 @@ export default function CaregiverDashboard() {
     localStorage.setItem(LANG_KEY, e.target.value);
   };
 
+  const toggleSpeak = () => {
+    const next = !speakOn;
+    setSpeakOn(next);
+    localStorage.setItem(SPEAK_KEY, next ? '1' : '0');
+  };
+
+    const testVoice = async () => {
+    setTestNote('Playing…');
+    const result = await speakAlert(language, 'fall', user.full_name);
+    setTestNote(voiceNote(result, language) || 'Playing a test alert.');
+  };
+
   const handleLogout = () => {
     logout();
     navigate('/login', { replace: true });
@@ -276,6 +310,8 @@ export default function CaregiverDashboard() {
         {error && <p className="form-error">{error}</p>}
 
         <div id="alerts">
+          <AlertBanner language={language} kind={voiceKind} name={voiceName} />
+
           {pendingFall ? (
             <div className="cg-alertbar" role="alert">
               <div className="cg-alert-info">
@@ -411,11 +447,24 @@ export default function CaregiverDashboard() {
 
               <div className="cg-row">
                 <span>Speak alerts aloud</span>
-                <span className="pill">Not connected</span>
+                <button className="pill pill-btn" onClick={toggleSpeak}>
+                  <span className={`dot ${speakOn ? '' : 'off'}`} />
+                  {speakOn ? 'On' : 'Off'}
+                </button>
               </div>
+
+              {speakOn && voiceStatus && (
+                <p className="muted cg-small" style={{ marginTop: 8 }}>{voiceStatus}</p>
+              )}
+
               <div className="cg-row" style={{ borderBottom: 0 }}>
                 <span>SMS fallback after 30s</span>
                 <span className="pill">Not connected</span>
+              </div>
+
+              <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <button className="btn btn-sm" onClick={testVoice}>Test voice</button>
+                {testNote && <span className="muted cg-small">{testNote}</span>}
               </div>
             </section>
 

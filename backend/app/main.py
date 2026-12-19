@@ -9,6 +9,7 @@ from app.routes.dashboard_routes import router as dashboard_router
 from app.routes.admin_routes import router as admin_router
 from app.routes.live_routes import router as live_router
 from app.routes.assistance_routes import router as assistance_router
+from app.routes.speech_routes import router as speech_router
 # Vision modules
 from app.vision.camera import Camera
 from app.vision.pose_detector import PoseDetector
@@ -39,6 +40,7 @@ app.include_router(dashboard_router)
 app.include_router(admin_router)
 app.include_router(live_router)
 app.include_router(assistance_router)
+app.include_router(speech_router)
 
 
 # =====================================

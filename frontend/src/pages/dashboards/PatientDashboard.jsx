@@ -4,12 +4,16 @@ import { useAuth } from '../../context/AuthContext';
 import * as api from '../../services/api';
 import useLiveMonitor from '../../hooks/useLiveMonitor';
 import useRepeatingAlarm, { isWithinAlarmWindow } from '../../hooks/useRepeatingAlarm';
+import useVoiceAlert from '../../hooks/useVoiceAlert';
 import { playAlertTone } from '../../utils/alertTone';
+import { speakAlert, voiceNote } from '../../utils/voiceAlert';
 import { getCurrentPosition } from '../../utils/location';
 import ThemeToggle from '../../components/ThemeToggle';
+import AlertBanner from '../../components/AlertBanner';
 
 const HISTORY_MS = 5000;
 const LANG_KEY = 'patient_language';
+const SPEAK_KEY = 'patient_speak_alerts';
 const LANGUAGES = ['Amharic', 'Afaan Oromo', 'English'];
 
 // The database stores times in UTC without a timezone marker
@@ -34,6 +38,8 @@ export default function PatientDashboard() {
   const [language, setLanguage] = useState(
     () => localStorage.getItem(LANG_KEY) || 'Amharic'
   );
+  const [speakOn, setSpeakOn] = useState(() => localStorage.getItem(SPEAK_KEY) !== '0');
+  const [testNote, setTestNote] = useState('');
   const [phone, setPhone] = useState('');
   const [phoneMsg, setPhoneMsg] = useState('');
   const [place, setPlace] = useState('');
@@ -70,7 +76,7 @@ export default function PatientDashboard() {
       .catch(() => {});
   }, []);
 
-  // Refresh history and play the alert as soon as a fall is confirmed
+  // Refresh history and play the tone as soon as a fall is confirmed
   useEffect(() => {
     if (fallEvent) {
       loadAll();
@@ -82,10 +88,18 @@ export default function PatientDashboard() {
   const fallActive = live?.fall_state === 'Fall Detected';
   const waiting = assistance?.status === 'open';
 
-  // Ring while a fall is active, or until the caregiver acknowledges a recent one
-  useRepeatingAlarm(
-    fallActive || falls.some((f) => !f.acknowledged_at && isWithinAlarmWindow(f.detected_at))
-  );
+  // Ring and show the alert while a fall is active, or until the caregiver acknowledges a recent one
+  const fallAlarm =
+    fallActive || falls.some((f) => !f.acknowledged_at && isWithinAlarmWindow(f.detected_at));
+
+  useRepeatingAlarm(fallAlarm);
+
+  const voiceStatus = useVoiceAlert({
+    enabled: speakOn,
+    language,
+    kind: fallAlarm ? 'fall' : null,
+    name: user.full_name,
+  });
 
   const subtitle = running
     ? `Posture: ${live.posture} · Activity: ${live.activity}`
@@ -149,6 +163,18 @@ export default function PatientDashboard() {
     localStorage.setItem(LANG_KEY, e.target.value);
   };
 
+  const toggleSpeak = () => {
+    const next = !speakOn;
+    setSpeakOn(next);
+    localStorage.setItem(SPEAK_KEY, next ? '1' : '0');
+  };
+
+    const testVoice = async () => {
+    setTestNote('Playing…');
+    const result = await speakAlert(language, 'fall', user.full_name);
+    setTestNote(voiceNote(result, language) || 'Playing a test alert.');
+  };
+
   const handleLogout = () => {
     logout();
     navigate('/login', { replace: true });
@@ -184,14 +210,7 @@ export default function PatientDashboard() {
           </div>
         </div>
 
-        {fallActive && (
-          <div className="pt-alert" role="alert">
-            <div>
-              <strong className="pt-alert-title">A fall was detected.</strong>
-              <p className="muted">Please check on yourself. If you need help, contact your caregiver.</p>
-            </div>
-          </div>
-        )}
+        <AlertBanner language={language} kind={fallAlarm ? 'fall' : null} name={user.full_name} />
 
         {(error || liveError) && (
           <p className="form-error">{error || liveError}</p>
@@ -334,12 +353,29 @@ export default function PatientDashboard() {
           </form>
 
           <div className="field" style={{ marginTop: 20 }}>
-            <label htmlFor="display-language">Display language</label>
+            <label htmlFor="display-language">Display and voice language</label>
             <select id="display-language" value={language} onChange={changeLanguage}>
               {LANGUAGES.map((lang) => (
                 <option key={lang} value={lang}>{lang}</option>
               ))}
             </select>
+          </div>
+
+          <div className="pt-row">
+            <span>Speak alerts aloud</span>
+            <button className="pill pill-btn" onClick={toggleSpeak}>
+              <span className={`dot ${speakOn ? '' : 'off'}`} />
+              {speakOn ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          {speakOn && voiceStatus && (
+            <p className="muted" style={{ fontSize: 13, marginTop: 8 }}>{voiceStatus}</p>
+          )}
+
+          <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <button className="btn btn-sm" onClick={testVoice}>Test voice</button>
+            {testNote && <span className="muted" style={{ fontSize: 13 }}>{testNote}</span>}
           </div>
 
           <div className="pt-row" style={{ borderBottom: 0 }}>

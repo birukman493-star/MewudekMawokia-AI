@@ -483,3 +483,14 @@ Primary: Free local processing
 2. Detect rapid downward body movement.
 3. Confirm the person remains in a lying position.
 4. Trigger a fall alert only after confirmation to reduce false alarms.
+
+
+
+fastapi
+uvicorn
+bcrypt
+pyjwt
+torch
+transformers
+scipy
+numpy

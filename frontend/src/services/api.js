@@ -73,3 +73,17 @@ export const getCaregiverContacts = () => request('/caregiver/contacts');
 export const getOpenAssistance = () => request('/caregiver/assistance-requests');
 export const acknowledgeAssistance = (requestId) =>
   request(`/caregiver/assistance-requests/${requestId}/acknowledge`, { method: 'POST' });
+export async function getSpeechAudio(language, kind) {
+  const token = localStorage.getItem('token');
+  const params = new URLSearchParams({ language, kind });
+
+  const res = await fetch(`${BASE_URL}/speak?${params.toString()}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(typeof data.detail === 'string' ? data.detail : 'Voice not ready.');
+  }
+  return res.blob();
+}
